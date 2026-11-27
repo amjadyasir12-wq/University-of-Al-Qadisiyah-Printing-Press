@@ -353,6 +353,7 @@ export function PrintOrderWizard({
           return parsed.data;
         }
         if (
+          res.status !== 404 &&
           (res.status === 502 ||
             res.status === 503 ||
             res.status === 504 ||
@@ -365,10 +366,17 @@ export function PrintOrderWizard({
         if (parsed.data?.error) {
           throw new Error(parsed.data.error);
         }
+        if (res.status === 404) {
+          throw new Error(
+            lang === 'ar'
+              ? 'خادم رفع الملفات غير مفعّل على هذا الرابط حالياً. يمكنك إرسال تفاصيل طلبك والملف مباشرة عبر واتساب بالزر المجاور.'
+              : 'The file upload server is not active on this static preview link. You can send your order and file directly via the WhatsApp button.'
+          );
+        }
         throw new Error(
           lang === 'ar'
-            ? `تعذر إكمال الإرسال (رمز الاستجابة: ${res.status}). يرجى تحديث الصفحة والمحاولة مرة أخرى.`
-            : `Unable to complete submission (HTTP ${res.status}). Please refresh and try again.`
+            ? `تعذر إكمال الإرسال (رمز الاستجابة: ${res.status}). يرجى المحاولة مرة أخرى.`
+            : `Unable to complete submission (HTTP ${res.status}). Please try again.`
         );
       } catch (err) {
         const isNetworkError =
