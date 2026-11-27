@@ -155,23 +155,40 @@ export default function App() {
     setContactStatus(null);
     setContactSending(true);
     try {
-      const activeToken = contactToken || (await fetchContactToken());
-      const res = await fetch('/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: contactForm.name,
-          phone: contactForm.phone,
-          message: contactForm.message,
-          website: contactForm.honeypot,
-          challengeToken: activeToken,
-        }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const sendContact = async (tok: string | null) => {
+        const res = await fetch('/api/contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: contactForm.name,
+            phone: contactForm.phone,
+            message: contactForm.message,
+            website: contactForm.honeypot,
+            challengeToken: tok,
+          }),
+        });
+        const text = await res.text();
+        let data: { ok?: boolean; error?: string } = {};
+        try {
+          data = JSON.parse(text || '{}') as { ok?: boolean; error?: string };
+        } catch {
+          data = {};
+        }
+        return { res, data };
+      };
+
+      let activeToken = contactToken || (await fetchContactToken());
+      let { res, data } = await sendContact(activeToken);
+      if (!res.ok && (res.status >= 502 || (res.status === 400 && data.error?.includes('التحقق')))) {
+        await new Promise((r) => setTimeout(r, 1000));
+        activeToken = (await fetchContactToken()) || activeToken;
+        ({ res, data } = await sendContact(activeToken));
+      }
+
       if (!res.ok || !data.ok) {
         setContactStatus({
           type: 'error',
-          text: data.error || 'تعذر إرسال الرسالة.',
+          text: data.error || 'تعذر إرسال الرسالة، يرجى المحاولة مجدداً.',
         });
         fetchContactToken();
         return;

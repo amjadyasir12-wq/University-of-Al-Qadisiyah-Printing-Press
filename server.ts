@@ -32,9 +32,10 @@ const PRESS_EMAIL = 'alqadidiyaprit@gmail.com';
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, 'data');
 const UPLOADS_DIR = path.resolve(ROOT_DIR, 'uploads');
+const CHUNK_TMP_DIR = path.resolve(UPLOADS_DIR, '_chunks');
 const LOGO_DIR = path.resolve(DATA_DIR, 'logo');
 
-for (const dir of [DATA_DIR, UPLOADS_DIR, LOGO_DIR]) {
+for (const dir of [DATA_DIR, UPLOADS_DIR, CHUNK_TMP_DIR, LOGO_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
@@ -43,9 +44,25 @@ const PRICING_FILE = path.join(DATA_DIR, 'pricing.json');
 const MESSAGES_FILE = path.join(DATA_DIR, 'messages.json');
 const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications.json');
 const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
+const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function loadOrCreateSessionSecret(): string {
+  const fromEnv = process.env.SESSION_SECRET?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const existing = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
 
 interface AdminRecord {
   passwordHash: string;
@@ -381,6 +398,11 @@ const logoUploadMiddleware = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
 });
 
+const chunkUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024, files: 1 },
+});
+
 function cleanupFiles(files: Express.Multer.File[] | undefined): void {
   if (!files) return;
   for (const f of files) {
@@ -430,21 +452,268 @@ async function startServer(): Promise<void> {
     res.sendFile(resolved);
   });
 
-  // Submit print order
-  app.post('/api/orders', (req, res) => {
-    uploadMiddleware.array('files', 25)(req, res, async (uploadErr: unknown) => {
-      const uploaded = req.files as Express.Multer.File[] | undefined;
+  // Chunked file upload endpoints (bypasses 32MB proxy limit for large PDFs/images)
+  app.post('/api/uploads/init', async (req, res) => {
+    try {
+      const {
+        website,
+        challengeToken,
+        challengeAnswer,
+        recaptchaToken,
+        fileName,
+        mimeType,
+        fileSize,
+      } = (req.body || {}) as Record<string, unknown>;
 
-      if (uploadErr) {
-        cleanupFiles(uploaded);
-        const msg =
-          uploadErr instanceof Error
-            ? uploadErr.message
-            : 'حدث خطأ أثناء رفع الملفات.';
-        res.status(400).json({ error: msg });
+      if (website && String(website).trim() !== '') {
+        res.status(400).json({ error: 'تم رفض الطلب.' });
         return;
       }
 
+      const humanOk = await verifyHumanChallenge(
+        typeof challengeToken === 'string' ? challengeToken : undefined,
+        typeof challengeAnswer === 'string' ? challengeAnswer : undefined,
+        typeof recaptchaToken === 'string' ? recaptchaToken : undefined
+      );
+      if (!humanOk) {
+        res.status(400).json({ error: 'انتهت جلسة التحقق الأمني، يرجى إعادة المحاولة.' });
+        return;
+      }
+
+      const cleanName = String(fileName || 'document.pdf').slice(0, 180);
+      const ext = path.extname(cleanName).toLowerCase();
+      const mime = String(mimeType || '').toLowerCase();
+      if (!ALLOWED_EXTENSIONS.has(ext) || (mime && !ALLOWED_MIMES.has(mime))) {
+        res.status(400).json({
+          error: 'نوع الملف غير مسموح. يسمح فقط بملفات PDF والصور المعتمدة (JPG, PNG, WEBP, TIFF).',
+        });
+        return;
+      }
+
+      const pricing = getPricing();
+      const sizeNum = Number(fileSize);
+      if (!Number.isFinite(sizeNum) || sizeNum <= 0) {
+        res.status(400).json({ error: 'حجم الملف غير صالح.' });
+        return;
+      }
+      if (sizeNum > pricing.maxFileSizeMB * 1024 * 1024) {
+        res.status(400).json({
+          error: `الملف "${cleanName}" يتجاوز الحد الأقصى المسموح (${pricing.maxFileSizeMB} ميغابايت).`,
+        });
+        return;
+      }
+
+      const uploadId = crypto.randomUUID();
+      const dir = path.resolve(CHUNK_TMP_DIR, uploadId);
+      if (!dir.startsWith(CHUNK_TMP_DIR + path.sep)) {
+        res.status(400).json({ error: 'معرف رفع غير صالح.' });
+        return;
+      }
+      fs.mkdirSync(dir, { recursive: true });
+
+      const uploadToken = signToken(
+        {
+          kind: 'chunk_upload',
+          uploadId,
+          fileName: cleanName,
+          mimeType: mime || (ext === '.pdf' ? 'application/pdf' : 'image/jpeg'),
+          expectedSize: sizeNum,
+        },
+        3600
+      );
+
+      res.json({ uploadId, uploadToken, chunkSizeBytes: 5 * 1024 * 1024 });
+    } catch (err) {
+      console.error('Upload init error:', err);
+      res.status(500).json({ error: 'تعذر بدء رفع الملف.' });
+    }
+  });
+
+  app.post('/api/uploads/chunk', (req, res) => {
+    chunkUploadMiddleware.single('chunk')(req, res, (err: unknown) => {
+      if (err || !req.file) {
+        res.status(400).json({ error: 'تعذر استقبال جزء من الملف.' });
+        return;
+      }
+      try {
+        const uploadToken = String(req.body.uploadToken || '');
+        const chunkIndex = Number(req.body.chunkIndex);
+        const totalChunks = Number(req.body.totalChunks);
+        const payload = verifyToken(uploadToken);
+
+        if (
+          !payload ||
+          payload.kind !== 'chunk_upload' ||
+          typeof payload.uploadId !== 'string' ||
+          !/^[0-9a-f-]{36}$/i.test(payload.uploadId) ||
+          !Number.isInteger(chunkIndex) ||
+          !Number.isInteger(totalChunks) ||
+          chunkIndex < 0 ||
+          totalChunks < 1 ||
+          chunkIndex >= totalChunks ||
+          totalChunks > 200
+        ) {
+          res.status(400).json({ error: 'بيانات جزء الملف غير صالحة.' });
+          return;
+        }
+
+        const chunkDir = path.resolve(CHUNK_TMP_DIR, payload.uploadId);
+        if (!chunkDir.startsWith(CHUNK_TMP_DIR + path.sep) || !fs.existsSync(chunkDir)) {
+          res.status(400).json({ error: 'جلسة رفع الملف غير موجودة.' });
+          return;
+        }
+
+        const partPath = path.resolve(chunkDir, `${chunkIndex}.part`);
+        if (!partPath.startsWith(chunkDir + path.sep)) {
+          res.status(400).json({ error: 'مسار غير صالح.' });
+          return;
+        }
+        fs.writeFileSync(partPath, req.file.buffer);
+        res.json({ ok: true, chunkIndex });
+      } catch (chunkErr) {
+        console.error('Chunk save error:', chunkErr);
+        res.status(500).json({ error: 'تعذر حفظ جزء الملف.' });
+      }
+    });
+  });
+
+  app.post('/api/uploads/complete', async (req, res) => {
+    let chunkDirToClean: string | null = null;
+    let finalFileToClean: string | null = null;
+    try {
+      const { uploadToken, totalChunks, clientPageCount } = (req.body || {}) as {
+        uploadToken?: string;
+        totalChunks?: number;
+        clientPageCount?: number;
+      };
+      const payload = uploadToken ? verifyToken(uploadToken) : null;
+      const totalNum = Number(totalChunks);
+
+      if (
+        !payload ||
+        payload.kind !== 'chunk_upload' ||
+        typeof payload.uploadId !== 'string' ||
+        !/^[0-9a-f-]{36}$/i.test(payload.uploadId) ||
+        !Number.isInteger(totalNum) ||
+        totalNum < 1 ||
+        totalNum > 200
+      ) {
+        res.status(400).json({ error: 'جلسة دمج الملف غير صالحة.' });
+        return;
+      }
+
+      const chunkDir = path.resolve(CHUNK_TMP_DIR, payload.uploadId);
+      if (!chunkDir.startsWith(CHUNK_TMP_DIR + path.sep) || !fs.existsSync(chunkDir)) {
+        res.status(400).json({ error: 'أجزاء الملف غير موجودة.' });
+        return;
+      }
+      chunkDirToClean = chunkDir;
+
+      const fileName = String(payload.fileName || 'document.pdf').slice(0, 180);
+      const ext = path.extname(fileName).toLowerCase();
+      const safeExt = ALLOWED_EXTENSIONS.has(ext) ? ext : '.bin';
+      const storedName = `${crypto.randomUUID()}${safeExt}`;
+      const finalPath = path.resolve(UPLOADS_DIR, storedName);
+      if (!finalPath.startsWith(UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+      finalFileToClean = finalPath;
+
+      const fd = fs.openSync(finalPath, 'w');
+      let totalWritten = 0;
+      try {
+        for (let i = 0; i < totalNum; i++) {
+          const partPath = path.resolve(chunkDir, `${i}.part`);
+          if (!partPath.startsWith(chunkDir + path.sep) || !fs.existsSync(partPath)) {
+            throw new Error('MISSING_PART');
+          }
+          const buf = fs.readFileSync(partPath);
+          totalWritten += buf.length;
+          fs.writeSync(fd, buf);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+
+      fs.rmSync(chunkDir, { recursive: true, force: true });
+      chunkDirToClean = null;
+
+      const pricing = getPricing();
+      if (totalWritten <= 0 || totalWritten > pricing.maxFileSizeMB * 1024 * 1024) {
+        fs.unlinkSync(finalPath);
+        finalFileToClean = null;
+        res.status(400).json({
+          error: `الملف "${fileName}" يتجاوز الحد الأقصى المسموح (${pricing.maxFileSizeMB} ميغابايت).`,
+        });
+        return;
+      }
+
+      const detected = detectFileSignature(finalPath);
+      if (!detected) {
+        fs.unlinkSync(finalPath);
+        finalFileToClean = null;
+        res.status(400).json({
+          error: `تعذر التحقق من صيغة الملف "${fileName}". يسمح فقط بملفات PDF والصور المعتمدة.`,
+        });
+        return;
+      }
+
+      let pageCount = Math.max(1, Number(clientPageCount) || 1);
+      if (detected === 'pdf') {
+        try {
+          const pdfBytes = fs.readFileSync(finalPath);
+          const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+          pageCount = Math.max(1, doc.getPageCount());
+        } catch {
+          // Valid %PDF- signature already confirmed; keep clientPageCount fallback
+          pageCount = Math.max(1, Number(clientPageCount) || 1);
+        }
+      } else {
+        pageCount = 1;
+      }
+
+      const fileMeta: UploadedOrderFile = {
+        id: crypto.randomUUID(),
+        originalName: fileName,
+        storedName,
+        mimeType: String(payload.mimeType || 'application/octet-stream'),
+        size: totalWritten,
+        pageCount,
+        isImage: detected !== 'pdf',
+      };
+
+      finalFileToClean = null;
+      const fileToken = signToken({ kind: 'staged_file', fileMeta }, 3600);
+      res.json({ fileToken, file: fileMeta });
+    } catch (err) {
+      if (chunkDirToClean) {
+        try {
+          fs.rmSync(chunkDirToClean, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+      if (finalFileToClean && fs.existsSync(finalFileToClean)) {
+        try {
+          fs.unlinkSync(finalFileToClean);
+        } catch {
+          // ignore
+        }
+      }
+      console.error('Upload complete error:', err);
+      res.status(500).json({ error: 'تعذر تجهيز الملف المرفوع.' });
+    }
+  });
+
+  // Submit print order (supports both multipart/form-data and JSON with stagedFileTokens)
+  app.post('/api/orders', (req, res) => {
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    const isJsonBody = contentType.includes('application/json');
+
+    const handleOrderSubmission = async (
+      uploaded: Express.Multer.File[] | undefined
+    ): Promise<void> => {
       try {
         // Honeypot check
         if (req.body.website && String(req.body.website).trim() !== '') {
@@ -466,11 +735,6 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        if (!uploaded || uploaded.length === 0) {
-          res.status(400).json({ error: 'يرجى إرفاق ملف واحد على الأقل للطباعة.' });
-          return;
-        }
-
         const pricing = getPricing();
         const maxSingleBytes = pricing.maxFileSizeMB * 1024 * 1024;
         const maxTotalBytes = pricing.maxTotalOrderMB * 1024 * 1024;
@@ -478,15 +742,104 @@ async function startServer(): Promise<void> {
         let totalSizeBytes = 0;
         const processedFiles: UploadedOrderFile[] = [];
 
-        for (const f of uploaded) {
-          if (f.size > maxSingleBytes) {
-            cleanupFiles(uploaded);
-            res.status(400).json({
-              error: `الملف "${f.originalname}" يتجاوز الحد الأقصى المسموح (${pricing.maxFileSizeMB} ميغابايت).`,
+        // 1. Direct multipart files (if any)
+        if (uploaded && uploaded.length > 0) {
+          let clientPageCounts: number[] = [];
+          try {
+            if (req.body.clientPageCounts) {
+              const parsedCounts = JSON.parse(String(req.body.clientPageCounts));
+              if (Array.isArray(parsedCounts)) {
+                clientPageCounts = parsedCounts.map((n) => Math.max(1, Number(n) || 1));
+              }
+            }
+          } catch {
+            clientPageCounts = [];
+          }
+
+          for (let idx = 0; idx < uploaded.length; idx++) {
+            const f = uploaded[idx];
+            if (f.size > maxSingleBytes) {
+              cleanupFiles(uploaded);
+              res.status(400).json({
+                error: `الملف "${f.originalname}" يتجاوز الحد الأقصى المسموح (${pricing.maxFileSizeMB} ميغابايت).`,
+              });
+              return;
+            }
+            totalSizeBytes += f.size;
+            if (totalSizeBytes > maxTotalBytes) {
+              cleanupFiles(uploaded);
+              res.status(400).json({
+                error: `الحجم الإجمالي للطلب يتجاوز الحد الأقصى (${pricing.maxTotalOrderMB} ميغابايت).`,
+              });
+              return;
+            }
+
+            const detected = detectFileSignature(f.path);
+            if (!detected) {
+              cleanupFiles(uploaded);
+              res.status(400).json({
+                error: `تعذر التحقق من صيغة الملف "${f.originalname}". يسمح فقط بملفات PDF والصور المعتمدة (JPG, PNG, WEBP, TIFF).`,
+              });
+              return;
+            }
+
+            let pageCount = 1;
+            if (detected === 'pdf') {
+              try {
+                const pdfBytes = fs.readFileSync(f.path);
+                const doc = await PDFDocument.load(pdfBytes, {
+                  ignoreEncryption: true,
+                });
+                pageCount = Math.max(1, doc.getPageCount());
+              } catch {
+                // Valid %PDF- magic header confirmed; use client page count fallback if pdf-lib fails on quirky PDF streams
+                pageCount = clientPageCounts[idx] || 1;
+              }
+            }
+
+            processedFiles.push({
+              id: crypto.randomUUID(),
+              originalName: Buffer.from(f.originalname, 'latin1')
+                .toString('utf8')
+                .slice(0, 180),
+              storedName: f.filename,
+              mimeType: f.mimetype,
+              size: f.size,
+              pageCount,
+              isImage: detected !== 'pdf',
             });
+          }
+        }
+
+        // 2. Staged chunk-uploaded files (if any)
+        const rawStagedTokens = req.body.stagedFileTokens;
+        let stagedTokens: string[] = [];
+        if (Array.isArray(rawStagedTokens)) {
+          stagedTokens = rawStagedTokens.map(String);
+        } else if (typeof rawStagedTokens === 'string' && rawStagedTokens.trim()) {
+          try {
+            const parsed = JSON.parse(rawStagedTokens);
+            if (Array.isArray(parsed)) stagedTokens = parsed.map(String);
+          } catch {
+            stagedTokens = [];
+          }
+        }
+
+        for (const tok of stagedTokens) {
+          const payload = verifyToken(tok);
+          if (!payload || payload.kind !== 'staged_file' || !payload.fileMeta) {
+            cleanupFiles(uploaded);
+            res.status(400).json({ error: 'أحد الملفات المرفوعة غير صالح أو منتهي الصلاحية.' });
             return;
           }
-          totalSizeBytes += f.size;
+          const meta = payload.fileMeta as UploadedOrderFile;
+          const resolved = path.resolve(UPLOADS_DIR, meta.storedName);
+          if (!resolved.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(resolved)) {
+            cleanupFiles(uploaded);
+            res.status(400).json({ error: 'تعذر العثور على أحد الملفات المرفوعة.' });
+            return;
+          }
+          totalSizeBytes += meta.size;
           if (totalSizeBytes > maxTotalBytes) {
             cleanupFiles(uploaded);
             res.status(400).json({
@@ -494,55 +847,29 @@ async function startServer(): Promise<void> {
             });
             return;
           }
+          processedFiles.push(meta);
+        }
 
-          const detected = detectFileSignature(f.path);
-          if (!detected) {
-            cleanupFiles(uploaded);
-            res.status(400).json({
-              error: `تعذر التحقق من صيغة الملف "${f.originalname}". يسمح فقط بملفات PDF والصور المعتمدة (JPG, PNG, WEBP, TIFF).`,
-            });
-            return;
-          }
-
-          let pageCount = 1;
-          if (detected === 'pdf') {
-            try {
-              const pdfBytes = fs.readFileSync(f.path);
-              const doc = await PDFDocument.load(pdfBytes, {
-                ignoreEncryption: true,
-              });
-              pageCount = Math.max(1, doc.getPageCount());
-            } catch {
-              cleanupFiles(uploaded);
-              res.status(400).json({
-                error: `ملف PDF "${f.originalname}" تالف أو غير قابل للقراءة.`,
-              });
-              return;
-            }
-          }
-
-          processedFiles.push({
-            id: crypto.randomUUID(),
-            originalName: Buffer.from(f.originalname, 'latin1')
-              .toString('utf8')
-              .slice(0, 180),
-            storedName: f.filename,
-            mimeType: f.mimetype,
-            size: f.size,
-            pageCount,
-            isImage: detected !== 'pdf',
-          });
+        if (processedFiles.length === 0) {
+          res.status(400).json({ error: 'يرجى إرفاق ملف واحد على الأقل للطباعة.' });
+          return;
         }
 
         let specsRaw: Partial<OrderSpecifications>;
         let customerRaw: { fullName?: string; phone?: string; email?: string };
         try {
-          specsRaw = JSON.parse(String(req.body.specs || '{}')) as Partial<OrderSpecifications>;
-          customerRaw = JSON.parse(String(req.body.customer || '{}')) as {
-            fullName?: string;
-            phone?: string;
-            email?: string;
-          };
+          specsRaw =
+            typeof req.body.specs === 'object' && req.body.specs !== null
+              ? (req.body.specs as Partial<OrderSpecifications>)
+              : (JSON.parse(String(req.body.specs || '{}')) as Partial<OrderSpecifications>);
+          customerRaw =
+            typeof req.body.customer === 'object' && req.body.customer !== null
+              ? (req.body.customer as { fullName?: string; phone?: string; email?: string })
+              : (JSON.parse(String(req.body.customer || '{}')) as {
+                  fullName?: string;
+                  phone?: string;
+                  email?: string;
+                });
         } catch {
           cleanupFiles(uploaded);
           res.status(400).json({ error: 'بيانات الطلب غير صالحة.' });
@@ -700,6 +1027,27 @@ async function startServer(): Promise<void> {
         console.error('Order creation error:', err);
         res.status(500).json({ error: 'حدث خطأ غير متوقع أثناء حفظ الطلب.' });
       }
+    };
+
+    if (isJsonBody) {
+      void handleOrderSubmission(undefined);
+      return;
+    }
+
+    uploadMiddleware.array('files', 25)(req, res, (uploadErr: unknown) => {
+      const uploaded = req.files as Express.Multer.File[] | undefined;
+
+      if (uploadErr) {
+        cleanupFiles(uploaded);
+        const msg =
+          uploadErr instanceof Error
+            ? uploadErr.message
+            : 'حدث خطأ أثناء رفع الملفات.';
+        res.status(400).json({ error: msg });
+        return;
+      }
+
+      void handleOrderSubmission(uploaded);
     });
   });
 
@@ -980,6 +1328,27 @@ async function startServer(): Promise<void> {
       res.json({ ok: true, logoUrl: `/api/logo?t=${Date.now()}` });
     });
   });
+
+  // Ensure /api/* always returns JSON (never HTML fallback)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'نقطة الاتصال غير موجودة.' });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): void => {
+      if (req.path.startsWith('/api')) {
+        console.error('Unhandled API error:', err);
+        res.status(500).json({ error: 'حدث خطأ داخلي في الخادم.' });
+        return;
+      }
+      next(err);
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

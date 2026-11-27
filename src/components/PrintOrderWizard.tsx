@@ -292,18 +292,141 @@ export function PrintOrderWizard({
     setStep((s) => Math.max(0, s - 1));
   };
 
-  const handleSubmit = async () => {
-    if (!validateStep(0) || !validateStep(1) || !validateStep(2)) return;
-    setIsSubmitting(true);
-    setUploadPercent(0);
-    setFormError(null);
+  const parseJsonResponse = <T,>(
+    status: number,
+    text: string
+  ): { ok: boolean; status: number; data: (T & { error?: string }) | null; isHtml: boolean } => {
+    const trimmed = (text || '').trim();
+    const isHtml =
+      trimmed.startsWith('<!DOCTYPE') ||
+      trimmed.startsWith('<html') ||
+      trimmed.startsWith('<');
+    if (!trimmed || isHtml) {
+      return { ok: false, status, data: null, isHtml };
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as T & { error?: string };
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        data: parsed,
+        isHtml: false,
+      };
+    } catch {
+      return { ok: false, status, data: null, isHtml: false };
+    }
+  };
 
-    const activeToken = challengeToken || (await fetchChallengeToken());
+  const fetchJsonWithRetry = async <T,>(
+    url: string,
+    init: RequestInit,
+    retries = 2
+  ): Promise<T> => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const res = await fetch(url, init);
+      const text = await res.text();
+      const parsed = parseJsonResponse<T>(res.status, text);
+      if (parsed.ok && parsed.data) {
+        return parsed.data;
+      }
+      if ((res.status === 502 || res.status === 503 || res.status === 504 || parsed.isHtml) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1200));
+        continue;
+      }
+      throw new Error(
+        parsed.data?.error ||
+          (lang === 'ar'
+            ? 'تعذر معالجة الطلب حالياً، يرجى المحاولة مرة أخرى.'
+            : 'Unable to process the request right now. Please try again.')
+      );
+    }
+    throw new Error(lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Server connection failed.');
+  };
 
+  const submitChunkedOrder = async (activeToken: string | null): Promise<{ order: PrintOrder }> => {
+    const CHUNK_SIZE = 5 * 1024 * 1024;
+    const totalBytes = Math.max(1, totalSizeBytes);
+    let uploadedBytes = 0;
+    const stagedFileTokens: string[] = [];
+
+    for (const item of files) {
+      const initData = await fetchJsonWithRetry<{
+        uploadId: string;
+        uploadToken: string;
+        chunkSizeBytes?: number;
+      }>('/api/uploads/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          website: honeypot,
+          challengeToken: activeToken,
+          fileName: item.name,
+          mimeType: item.file.type,
+          fileSize: item.size,
+        }),
+      });
+
+      const effectiveChunkSize = initData.chunkSizeBytes || CHUNK_SIZE;
+      const totalChunks = Math.max(1, Math.ceil(item.size / effectiveChunkSize));
+
+      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+        const start = chunkIndex * effectiveChunkSize;
+        const end = Math.min(item.size, start + effectiveChunkSize);
+        const blob = item.file.slice(start, end);
+
+        const chunkForm = new FormData();
+        chunkForm.append('uploadToken', initData.uploadToken);
+        chunkForm.append('chunkIndex', String(chunkIndex));
+        chunkForm.append('totalChunks', String(totalChunks));
+        chunkForm.append('chunk', blob, `part-${chunkIndex}`);
+
+        await fetchJsonWithRetry<{ ok: boolean }>('/api/uploads/chunk', {
+          method: 'POST',
+          body: chunkForm,
+        });
+
+        uploadedBytes += end - start;
+        setUploadPercent(Math.min(95, Math.round((uploadedBytes / totalBytes) * 95)));
+      }
+
+      const completed = await fetchJsonWithRetry<{ fileToken: string }>('/api/uploads/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uploadToken: initData.uploadToken,
+          totalChunks,
+          clientPageCount: item.pageCount,
+        }),
+      });
+      stagedFileTokens.push(completed.fileToken);
+    }
+
+    const orderRes = await fetchJsonWithRetry<{ order: PrintOrder }>('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        specs,
+        customer,
+        website: honeypot,
+        challengeToken: activeToken,
+        stagedFileTokens,
+      }),
+    });
+    setUploadPercent(100);
+    return orderRes;
+  };
+
+  const submitDirectOrder = (activeToken: string | null): Promise<{
+    status: number;
+    isHtml: boolean;
+    order?: PrintOrder;
+    error?: string;
+  }> => {
     const formData = new FormData();
     files.forEach((f) => {
       formData.append('files', f.file);
     });
+    formData.append('clientPageCounts', JSON.stringify(files.map((f) => f.pageCount)));
     formData.append('specs', JSON.stringify(specs));
     formData.append('customer', JSON.stringify(customer));
     formData.append('website', honeypot);
@@ -311,35 +434,105 @@ export function PrintOrderWizard({
       formData.append('challengeToken', activeToken);
     }
 
-    try {
-      const result = await new Promise<{ order: PrintOrder }>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/orders');
-        xhr.upload.onprogress = (evt) => {
-          if (evt.lengthComputable) {
-            setUploadPercent(Math.round((evt.loaded / evt.total) * 100));
-          }
-        };
-        xhr.onload = () => {
-          try {
-            const json = JSON.parse(xhr.responseText || '{}') as {
-              order?: PrintOrder;
-              error?: string;
-            };
-            if (xhr.status >= 200 && xhr.status < 300 && json.order) {
-              resolve({ order: json.order });
-            } else {
-              reject(new Error(json.error || 'تعذر إرسال الطلب.'));
-            }
-          } catch {
-            reject(new Error('تعذر قراءة استجابة الخادم.'));
-          }
-        };
-        xhr.onerror = () => reject(new Error('تعذر الاتصال بالخادم.'));
-        xhr.send(formData);
-      });
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/orders');
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable) {
+          setUploadPercent(Math.min(95, Math.round((evt.loaded / evt.total) * 95)));
+        }
+      };
+      xhr.onload = () => {
+        const parsed = parseJsonResponse<{ order?: PrintOrder }>(
+          xhr.status,
+          xhr.responseText || ''
+        );
+        if (parsed.ok && parsed.data?.order) {
+          setUploadPercent(100);
+          resolve({ status: xhr.status, isHtml: false, order: parsed.data.order });
+          return;
+        }
+        resolve({
+          status: xhr.status,
+          isHtml: parsed.isHtml,
+          error: parsed.data?.error,
+        });
+      };
+      xhr.onerror = () =>
+        reject(
+          new Error(
+            lang === 'ar'
+              ? 'تعذر الاتصال بالخادم، يرجى التحقق من الإنترنت والمحاولة مجدداً.'
+              : 'Network connection error. Please try again.'
+          )
+        );
+      xhr.send(formData);
+    });
+  };
 
-      setSubmittedOrder(result.order);
+  const handleSubmit = async () => {
+    if (!validateStep(0) || !validateStep(1) || !validateStep(2)) return;
+    setIsSubmitting(true);
+    setUploadPercent(0);
+    setFormError(null);
+
+    try {
+      let activeToken = challengeToken || (await fetchChallengeToken());
+      const useChunkedDirectly = totalSizeBytes > 10 * 1024 * 1024;
+
+      let resultOrder: PrintOrder | null = null;
+
+      if (useChunkedDirectly) {
+        try {
+          const res = await submitChunkedOrder(activeToken);
+          resultOrder = res.order;
+        } catch (err) {
+          // Retry once with fresh token in case token expired or server restarted
+          activeToken = await fetchChallengeToken();
+          if (!activeToken) throw err;
+          const retryRes = await submitChunkedOrder(activeToken);
+          resultOrder = retryRes.order;
+        }
+      } else {
+        let res = await submitDirectOrder(activeToken);
+
+        // Retry on transient proxy/warmup HTML or stale token
+        if (!res.order && (res.status === 502 || res.status === 503 || res.status === 504 || res.isHtml)) {
+          await new Promise((r) => setTimeout(r, 1200));
+          activeToken = (await fetchChallengeToken()) || activeToken;
+          res = await submitDirectOrder(activeToken);
+        }
+
+        // If 413 Request Entity Too Large, transparently switch to chunked upload
+        if (!res.order && res.status === 413) {
+          activeToken = activeToken || (await fetchChallengeToken());
+          const chunked = await submitChunkedOrder(activeToken);
+          resultOrder = chunked.order;
+        } else if (!res.order && res.status === 400 && res.error?.includes('التحقق')) {
+          activeToken = await fetchChallengeToken();
+          const retried = await submitDirectOrder(activeToken);
+          if (retried.order) {
+            resultOrder = retried.order;
+          } else {
+            throw new Error(retried.error || 'تعذر إرسال الطلب.');
+          }
+        } else if (res.order) {
+          resultOrder = res.order;
+        } else {
+          throw new Error(
+            res.error ||
+              (lang === 'ar'
+                ? 'تعذر إتمام إرسال الطلب حالياً، يرجى المحاولة مرة أخرى.'
+                : 'Unable to submit order right now. Please try again.')
+          );
+        }
+      }
+
+      if (!resultOrder) {
+        throw new Error(lang === 'ar' ? 'تعذر إرسال الطلب.' : 'Order submission failed.');
+      }
+
+      setSubmittedOrder(resultOrder);
       fetchChallengeToken();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'حدث خطأ أثناء الإرسال.');
