@@ -11,6 +11,7 @@ export type ServiceType =
   | 'flyers'
   | 'cards'
   | 'photos'
+  | 'institutional'
   | 'other';
 
 export type PaperType = 'regular_80g' | 'photo_glossy' | 'photo_matte' | 'cardstock' | 'couche' | 'other';

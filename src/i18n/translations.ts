@@ -12,7 +12,7 @@ import type {
 export const COPY = {
   ar: {
     brandName: 'مطبعة جامعة القادسية',
-    brandTagline: 'الديوانية · داخل الحرم الجامعي',
+    brandTagline: 'الديوانية · حولي الجامعة · قرب جامعة القادسية',
     nav: {
       home: 'الرئيسية',
       services: 'خدماتنا',
@@ -23,7 +23,7 @@ export const COPY = {
     },
     ctaOrderNow: 'اطلب الآن',
     hero: {
-      kicker: 'جامعة القادسية · الديوانية · العراق',
+      kicker: 'الديوانية - حولي الجامعة - قرب جامعة القادسية',
       title: 'كل ما تحتاجه من الطباعة… في مكان واحد',
       subtitle:
         'من طباعة الملازم والمحاضرات اليومية إلى تجليد رسائل الماجستير والدكتوراه والبوسترات الهندسية بدقة لونية عالية وتسليم سريع لطلبة وأساتذة الجامعة.',
@@ -32,7 +32,7 @@ export const COPY = {
       statTurnaroundLabel: 'سرعة التنفيذ',
       statTurnaroundValue: 'خلال ساعات',
       statLocationLabel: 'الموقع',
-      statLocationValue: 'جامعة القادسية، الديوانية',
+      statLocationValue: 'الديوانية - حولي الجامعة - قرب جامعة القادسية',
       statFormatsLabel: 'الصيغ المدعومة',
       statFormatsValue: 'PDF · JPG · PNG · TIFF',
     },
@@ -90,6 +90,30 @@ export const COPY = {
           num: '08',
           title: 'طباعة ملونة وأبيض وأسود',
           desc: 'خيارات مرنة للطباعة الليزرية الملونة أو الاقتصادية بالأبيض والأسود حسب طبيعة المستند.',
+        },
+      ],
+    },
+    institutionalSupply: {
+      kicker: 'التجهيز المؤسسي والكميات الكبيرة',
+      title: 'طباعة وتجهيز المدارس والمعاهد ودوائر الدولة',
+      subtitle:
+        'نوفر خطوط إنتاج مخصصة لتجهيز المؤسسات التربوية والحكومية والخاصة بكميات كبيرة وبأسعار تعاقدية مدروسة ومواعيد تسليم دقيقة.',
+      ctaBtn: 'اطلب تجهيزاً مؤسسياً الآن',
+      pillars: [
+        {
+          num: '01',
+          title: 'تجهيز المدارس بالكتب المدرسية',
+          desc: 'طباعة وتجليد المناهج الدراسية والكتب المساعدة والدفاتر الامتحانية بخامات متينة ووضوح عالٍ للرسوم والنصوص.',
+        },
+        {
+          num: '02',
+          title: 'تجهيز المعاهد بالملازم الدراسية',
+          desc: 'إنتاج كميات كبيرة من الملازم والكراسات التدريبية للمعاهد التعليمية مع الفرز والتسليك والتغليف الكامل لكل دورة.',
+        },
+        {
+          num: '03',
+          title: 'تجهيز دوائر الدولة بالسجلات والقوائم',
+          desc: 'طباعة وتجهيز كافة مستلزمات السجلات الرسمية، القوائم الإدارية، الاستمارات، والوصولات المرقمة وفق النماذج المعتمدة.',
         },
       ],
     },
@@ -198,6 +222,7 @@ export const COPY = {
       flyers: 'فلايرات وبروشورات',
       cards: 'بطاقات عمل',
       photos: 'صور وورق فوتوغرافي',
+      institutional: 'تجهيز المدارس والمعاهد ودوائر الدولة',
       other: 'أخرى',
     } as Record<ServiceType, string>,
     paperTypeLabels: {
@@ -351,7 +376,7 @@ export const COPY = {
       title: 'زورونا في جامعة القادسية أو راسلونا مباشرة',
       subtitle: 'فريقنا جاهز للإجابة عن استفساراتكم حول الطباعة الجماعية، رسائل التخرج، والعقود الدورية.',
       addressLabel: 'العنوان',
-      addressValue: 'جامعة القادسية، الديوانية، العراق',
+      addressValue: 'الديوانية - حولي الجامعة - قرب جامعة القادسية',
       phoneLabel: 'رقم الهاتف والواتساب',
       emailLabel: 'البريد الإلكتروني',
       hoursLabel: 'ساعات الدوام',
@@ -378,7 +403,7 @@ export const COPY = {
   },
   en: {
     brandName: 'Al-Qadisiyah University Press',
-    brandTagline: 'Al-Diwaniyah · Campus Print Center',
+    brandTagline: 'Al-Diwaniyah · Hawli Al-Jamia · Near Al-Qadisiyah University',
     nav: {
       home: 'Home',
       services: 'Services',
@@ -389,7 +414,7 @@ export const COPY = {
     },
     ctaOrderNow: 'Order Now',
     hero: {
-      kicker: 'University of Al-Qadisiyah · Al-Diwaniyah, Iraq',
+      kicker: 'Al-Diwaniyah - Hawli Al-Jamia - Near University of Al-Qadisiyah',
       title: 'Everything you need in print… in one place',
       subtitle:
         'From daily lecture handouts to gold-stamped thesis binding and large-format engineering posters, delivered with calibrated color accuracy for students and faculty.',
@@ -398,7 +423,7 @@ export const COPY = {
       statTurnaroundLabel: 'Turnaround',
       statTurnaroundValue: 'Same-Day Ready',
       statLocationLabel: 'Location',
-      statLocationValue: 'Al-Qadisiyah Campus, Diwaniyah',
+      statLocationValue: 'Al-Diwaniyah - Hawli Al-Jamia - Near Al-Qadisiyah Univ.',
       statFormatsLabel: 'Supported Formats',
       statFormatsValue: 'PDF · JPG · PNG · TIFF',
     },
@@ -456,6 +481,30 @@ export const COPY = {
           num: '08',
           title: 'Full Color & Black-and-White Print',
           desc: 'Flexible laser production in vibrant full color or economical crisp monochrome.',
+        },
+      ],
+    },
+    institutionalSupply: {
+      kicker: 'Institutional & Bulk Supply',
+      title: 'Supplying Schools, Institutes & Government Departments',
+      subtitle:
+        'Dedicated bulk production runs for educational institutions and public offices with contract pricing and reliable delivery schedules.',
+      ctaBtn: 'Request Institutional Supply',
+      pillars: [
+        {
+          num: '01',
+          title: 'School Textbooks & Workbooks',
+          desc: 'High-volume printing and durable binding of school textbooks, exam booklets, and educational guides.',
+        },
+        {
+          num: '02',
+          title: 'Institute Study Handouts',
+          desc: 'Bulk lecture packets and coursebooks for training institutes, collated, spiral-bound, and ready for distribution.',
+        },
+        {
+          num: '03',
+          title: 'Government Ledgers & Official Forms',
+          desc: 'Printing and equipping public departments with official ledgers, registers, administrative lists, and numbered forms.',
         },
       ],
     },
@@ -564,6 +613,7 @@ export const COPY = {
       flyers: 'Flyers & Brochures',
       cards: 'Business Cards',
       photos: 'Photo Prints',
+      institutional: 'Schools, Institutes & Gov. Supply',
       other: 'Other',
     } as Record<ServiceType, string>,
     paperTypeLabels: {
@@ -717,7 +767,7 @@ export const COPY = {
       title: 'Visit us at Al-Qadisiyah University or send a message',
       subtitle: 'Reach out for bulk department printing, thesis inquiries, or commercial print quotes.',
       addressLabel: 'Address',
-      addressValue: 'University of Al-Qadisiyah, Al-Diwaniyah, Iraq',
+      addressValue: 'Al-Diwaniyah - Hawli Al-Jamia - Near University of Al-Qadisiyah',
       phoneLabel: 'Phone & WhatsApp',
       emailLabel: 'Email',
       hoursLabel: 'Working Hours',

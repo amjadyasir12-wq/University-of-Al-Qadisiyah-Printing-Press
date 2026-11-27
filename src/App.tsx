@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Building2,
   Camera,
   CheckCircle2,
   ChevronDown,
+  ClipboardList,
   Clock,
   Copy,
   FileText,
   Globe,
+  GraduationCap,
   Layers,
   Lock,
   Mail,
@@ -542,6 +545,65 @@ export default function App() {
                   </article>
                 );
               })}
+            </div>
+
+            {/* Institutional & Bulk Supply Section (Schools, Institutes & Gov Departments) */}
+            <div className="mt-10 bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-6 sm:p-8 lg:p-10">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-8 border-b border-neutral-200 dark:border-neutral-800">
+                <div className="max-w-2xl">
+                  <p className="text-xs sm:text-sm font-semibold text-[#199AD6] mb-2">
+                    {t.institutionalSupply.kicker}
+                  </p>
+                  <h3 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-[#0B1B32] dark:text-white text-balance">
+                    {t.institutionalSupply.title}
+                  </h3>
+                  <p className="mt-2.5 text-sm sm:text-base text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                    {t.institutionalSupply.subtitle}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectServiceAndOrder('institutional')}
+                  className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-[#0E3263] hover:bg-[#092246] text-white text-sm font-bold transition-colors whitespace-nowrap shrink-0"
+                >
+                  {t.institutionalSupply.ctaBtn}
+                </button>
+              </div>
+
+              <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+                {t.institutionalSupply.pillars.map((pillar, idx) => {
+                  const PillarIcon =
+                    idx === 0
+                      ? BookOpen
+                      : idx === 1
+                        ? GraduationCap
+                        : idx === 2
+                          ? Building2
+                          : ClipboardList;
+                  return (
+                    <div
+                      key={pillar.num}
+                      className="p-5 rounded-xl bg-[#F7F9FC] dark:bg-[#091322] border border-neutral-200 dark:border-neutral-800 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="w-10 h-10 rounded-xl bg-[#0E3263]/10 dark:bg-[#199AD6]/15 text-[#0E3263] dark:text-[#38BDF8] flex items-center justify-center">
+                          <PillarIcon className="w-5 h-5" />
+                        </div>
+                        <span className="font-mono text-xs font-bold tabular-nums text-neutral-400">
+                          {pillar.num}
+                        </span>
+                      </div>
+                      <h4 className="text-base font-bold text-[#0B1B32] dark:text-white">
+                        {pillar.title}
+                      </h4>
+                      <p className="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                        {pillar.desc}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </section>

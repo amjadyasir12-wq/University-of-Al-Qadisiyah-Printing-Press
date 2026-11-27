@@ -582,6 +582,7 @@ async function startServer(): Promise<void> {
           'flyers',
           'cards',
           'photos',
+          'institutional',
           'other',
         ]);
         const validPaperTypes = new Set<PaperType>([
