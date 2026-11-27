@@ -350,11 +350,16 @@ const ALLOWED_EXTENSIONS = new Set([
 
 const ALLOWED_MIMES = new Set([
   'application/pdf',
+  'application/x-pdf',
+  'application/octet-stream',
+  'binary/octet-stream',
   'image/jpeg',
   'image/jpg',
+  'image/pjpeg',
   'image/png',
   'image/webp',
   'image/tiff',
+  'image/x-tiff',
 ]);
 
 const uploadStorage = multer.diskStorage({
@@ -376,8 +381,8 @@ const uploadMiddleware = multer({
   },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    const mime = file.mimetype.toLowerCase();
-    if (!ALLOWED_EXTENSIONS.has(ext) || !ALLOWED_MIMES.has(mime)) {
+    const mime = (file.mimetype || '').toLowerCase();
+    if (!ALLOWED_EXTENSIONS.has(ext) || (mime && !ALLOWED_MIMES.has(mime))) {
       cb(
         new Error(
           'نوع الملف غير مسموح. يرجى رفع ملفات PDF أو صور (JPG, JPEG, PNG, WEBP, TIFF) فقط.'
@@ -436,7 +441,7 @@ async function startServer(): Promise<void> {
 
   // Anti-spam verification token (seamless for customers)
   app.get('/api/security/challenge', (_req, res) => {
-    const token = signToken({ kind: 'form_guard', issuedAt: Date.now() }, 3600);
+    const token = signToken({ kind: 'form_guard', issuedAt: Date.now() }, 86400);
     res.json({
       token,
       recaptchaSiteKey: process.env.VITE_RECAPTCHA_SITE_KEY || null,
@@ -526,7 +531,7 @@ async function startServer(): Promise<void> {
           mimeType: mime || (ext === '.pdf' ? 'application/pdf' : 'image/jpeg'),
           expectedSize: sizeNum,
         },
-        3600
+        7200
       );
 
       res.json({ uploadId, uploadToken, chunkSizeBytes: 2 * 1024 * 1024 });
@@ -1358,12 +1363,17 @@ async function startServer(): Promise<void> {
   );
 
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      })
+    );
+    app.use((req, res, next) => {
+      vitePromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(express.static(distDir));

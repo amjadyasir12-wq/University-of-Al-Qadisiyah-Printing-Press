@@ -52,11 +52,16 @@ interface PrintOrderWizardProps {
 const ALLOWED_EXTS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'tiff', 'tif']);
 const ALLOWED_MIMES = new Set([
   'application/pdf',
+  'application/x-pdf',
+  'application/octet-stream',
+  'binary/octet-stream',
   'image/jpeg',
   'image/jpg',
+  'image/pjpeg',
   'image/png',
   'image/webp',
   'image/tiff',
+  'image/x-tiff',
 ]);
 
 function formatBytes(bytes: number, lang: Language): string {
@@ -122,17 +127,28 @@ export function PrintOrderWizard({
   }, [preselectedService]);
 
   const fetchChallengeToken = useCallback(async (): Promise<string | null> => {
-    try {
-      const res = await fetch('/api/security/challenge');
-      if (res.ok) {
-        const data = (await res.json()) as { token?: string };
-        if (data.token) {
-          setChallengeToken(data.token);
-          return data.token;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetch('/api/security/challenge', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const data = (await res.json()) as { token?: string };
+            if (data.token) {
+              setChallengeToken(data.token);
+              return data.token;
+            }
+          }
         }
+      } catch {
+        // retry on transient network/warmup error
       }
-    } catch {
-      // ignore transient error; retried on submit if needed
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
     }
     return null;
   }, []);
@@ -320,25 +336,60 @@ export function PrintOrderWizard({
   const fetchJsonWithRetry = async <T,>(
     url: string,
     init: RequestInit,
-    retries = 2
+    retries = 6
   ): Promise<T> => {
+    let lastStatus = 0;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const res = await fetch(url, init);
-      const text = await res.text();
-      const parsed = parseJsonResponse<T>(res.status, text);
-      if (parsed.ok && parsed.data) {
-        return parsed.data;
+      try {
+        const res = await fetch(url, {
+          ...init,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        lastStatus = res.status;
+        const text = await res.text();
+        const parsed = parseJsonResponse<T>(res.status, text);
+        if (parsed.ok && parsed.data) {
+          return parsed.data;
+        }
+        if (
+          (res.status === 502 ||
+            res.status === 503 ||
+            res.status === 504 ||
+            parsed.isHtml) &&
+          attempt < retries
+        ) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        if (parsed.data?.error) {
+          throw new Error(parsed.data.error);
+        }
+        throw new Error(
+          lang === 'ar'
+            ? `تعذر إكمال الإرسال (رمز الاستجابة: ${res.status}). يرجى تحديث الصفحة والمحاولة مرة أخرى.`
+            : `Unable to complete submission (HTTP ${res.status}). Please refresh and try again.`
+        );
+      } catch (err) {
+        const isNetworkError =
+          err instanceof TypeError ||
+          (err instanceof Error &&
+            (err.message.includes('Failed to fetch') ||
+              err.message.includes('NetworkError')));
+        if (isNetworkError && attempt < retries) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        if (attempt >= retries || !isNetworkError) {
+          throw err instanceof Error
+            ? err
+            : new Error(
+                lang === 'ar'
+                  ? `تعذر معالجة الطلب حالياً (${lastStatus || 'network'}).`
+                  : 'Unable to process the request right now.'
+              );
+        }
       }
-      if ((res.status === 502 || res.status === 503 || res.status === 504 || parsed.isHtml) && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 1200));
-        continue;
-      }
-      throw new Error(
-        parsed.data?.error ||
-          (lang === 'ar'
-            ? 'تعذر معالجة الطلب حالياً، يرجى المحاولة مرة أخرى.'
-            : 'Unable to process the request right now. Please try again.')
-      );
     }
     throw new Error(lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Server connection failed.');
   };
@@ -477,7 +528,7 @@ export function PrintOrderWizard({
     setFormError(null);
 
     try {
-      let activeToken = challengeToken || (await fetchChallengeToken());
+      let activeToken = (await fetchChallengeToken()) || challengeToken;
       const useChunkedDirectly = totalSizeBytes > 1024 * 1024;
 
       let resultOrder: PrintOrder | null = null;
