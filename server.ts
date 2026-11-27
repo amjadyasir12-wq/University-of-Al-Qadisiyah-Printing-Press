@@ -308,10 +308,14 @@ async function verifyHumanChallenge(
     }
   }
 
-  if (!challengeToken || !challengeAnswer) return false;
+  if (!challengeToken) return false;
   const payload = verifyToken(challengeToken);
-  if (!payload || payload.kind !== 'captcha') return false;
-  return String(payload.expected) === String(challengeAnswer).trim();
+  if (!payload) return false;
+  if (payload.kind === 'form_guard') return true;
+  if (payload.kind === 'captcha' && challengeAnswer) {
+    return String(payload.expected) === String(challengeAnswer).trim();
+  }
+  return false;
 }
 
 const ALLOWED_EXTENSIONS = new Set([
@@ -401,16 +405,11 @@ async function startServer(): Promise<void> {
     res.json(getPricing());
   });
 
-  // Anti-spam verification challenge
+  // Anti-spam verification token (seamless for customers)
   app.get('/api/security/challenge', (_req, res) => {
-    const a = crypto.randomInt(2, 9);
-    const b = crypto.randomInt(1, 9);
-    const expected = a + b;
-    const token = signToken({ kind: 'captcha', expected }, 900);
+    const token = signToken({ kind: 'form_guard', issuedAt: Date.now() }, 3600);
     res.json({
       token,
-      a,
-      b,
       recaptchaSiteKey: process.env.VITE_RECAPTCHA_SITE_KEY || null,
     });
   });

@@ -11,8 +11,6 @@ import {
   MessageCircle,
   Minus,
   Plus,
-  RefreshCw,
-  ShieldCheck,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
@@ -110,12 +108,7 @@ export function PrintOrderWizard({
     email: '',
   });
   const [honeypot, setHoneypot] = useState('');
-  const [challenge, setChallenge] = useState<{
-    token: string;
-    a: number;
-    b: number;
-  } | null>(null);
-  const [challengeAnswer, setChallengeAnswer] = useState('');
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
 
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -128,26 +121,25 @@ export function PrintOrderWizard({
     }
   }, [preselectedService]);
 
-  const fetchChallenge = useCallback(async () => {
+  const fetchChallengeToken = useCallback(async (): Promise<string | null> => {
     try {
       const res = await fetch('/api/security/challenge');
       if (res.ok) {
-        const data = (await res.json()) as {
-          token: string;
-          a: number;
-          b: number;
-        };
-        setChallenge(data);
-        setChallengeAnswer('');
+        const data = (await res.json()) as { token?: string };
+        if (data.token) {
+          setChallengeToken(data.token);
+          return data.token;
+        }
       }
     } catch {
-      // ignore transient error
+      // ignore transient error; retried on submit if needed
     }
+    return null;
   }, []);
 
   useEffect(() => {
-    fetchChallenge();
-  }, [fetchChallenge]);
+    fetchChallengeToken();
+  }, [fetchChallengeToken]);
 
   // Cleanup preview URLs on unmount
   useEffect(() => {
@@ -283,10 +275,6 @@ export function PrintOrderWizard({
         setFormError(w.errors.emailInvalid);
         return false;
       }
-      if (!challengeAnswer.trim()) {
-        setFormError(w.errors.captchaRequired);
-        return false;
-      }
       return true;
     }
 
@@ -310,6 +298,8 @@ export function PrintOrderWizard({
     setUploadPercent(0);
     setFormError(null);
 
+    const activeToken = challengeToken || (await fetchChallengeToken());
+
     const formData = new FormData();
     files.forEach((f) => {
       formData.append('files', f.file);
@@ -317,10 +307,9 @@ export function PrintOrderWizard({
     formData.append('specs', JSON.stringify(specs));
     formData.append('customer', JSON.stringify(customer));
     formData.append('website', honeypot);
-    if (challenge) {
-      formData.append('challengeToken', challenge.token);
+    if (activeToken) {
+      formData.append('challengeToken', activeToken);
     }
-    formData.append('challengeAnswer', challengeAnswer.trim());
 
     try {
       const result = await new Promise<{ order: PrintOrder }>((resolve, reject) => {
@@ -351,10 +340,10 @@ export function PrintOrderWizard({
       });
 
       setSubmittedOrder(result.order);
-      fetchChallenge();
+      fetchChallengeToken();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'حدث خطأ أثناء الإرسال.');
-      fetchChallenge();
+      fetchChallengeToken();
     } finally {
       setIsSubmitting(false);
     }
@@ -370,8 +359,7 @@ export function PrintOrderWizard({
     setUploadPercent(0);
     setFormError(null);
     setFileError(null);
-    setChallengeAnswer('');
-    fetchChallenge();
+    fetchChallengeToken();
   };
 
   const buildWhatsappOrderLink = (order: PrintOrder): string => {
@@ -997,36 +985,6 @@ Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
                 className="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#091322] px-4 py-3 text-sm text-[#0B1B32] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0E3263] dark:focus:ring-[#199AD6]"
               />
             </div>
-
-            {challenge && (
-              <div className="p-4 rounded-xl bg-[#F7F9FC] dark:bg-[#091322] border border-neutral-200 dark:border-neutral-800">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <label className="inline-flex items-center gap-2 text-sm font-semibold text-[#0B1B32] dark:text-white">
-                    <ShieldCheck className="w-4 h-4 text-[#0E3263] dark:text-[#38BDF8]" />
-                    <span>{w.captchaLabel}</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={fetchChallenge}
-                    className="p-1.5 rounded-lg text-neutral-500 hover:text-[#0E3263] dark:hover:text-[#199AD6]"
-                    aria-label="Refresh security question"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                    {w.captchaQuestion(challenge.a, challenge.b)}
-                  </span>
-                  <input
-                    type="number"
-                    value={challengeAnswer}
-                    onChange={(e) => setChallengeAnswer(e.target.value)}
-                    className="w-24 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#112238] px-3 py-2 text-center font-bold tabular-nums text-[#0B1B32] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0E3263]"
-                  />
-                </div>
-              </div>
-            )}
           </div>
         )}
 

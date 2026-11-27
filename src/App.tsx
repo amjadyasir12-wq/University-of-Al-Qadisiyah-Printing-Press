@@ -22,10 +22,8 @@ import {
   Palette,
   Phone,
   Printer,
-  RefreshCw,
   ScanLine,
   Send,
-  ShieldCheck,
   Sparkles,
   Sun,
   X,
@@ -82,12 +80,7 @@ export default function App() {
     message: '',
     honeypot: '',
   });
-  const [contactChallenge, setContactChallenge] = useState<{
-    token: string;
-    a: number;
-    b: number;
-  } | null>(null);
-  const [contactChallengeAnswer, setContactChallengeAnswer] = useState('');
+  const [contactToken, setContactToken] = useState<string | null>(null);
   const [contactSending, setContactSending] = useState(false);
   const [contactStatus, setContactStatus] = useState<{
     type: 'success' | 'error';
@@ -131,26 +124,25 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  const fetchContactChallenge = useCallback(async () => {
+  const fetchContactToken = useCallback(async (): Promise<string | null> => {
     try {
       const res = await fetch('/api/security/challenge');
       if (res.ok) {
-        const data = (await res.json()) as {
-          token: string;
-          a: number;
-          b: number;
-        };
-        setContactChallenge(data);
-        setContactChallengeAnswer('');
+        const data = (await res.json()) as { token?: string };
+        if (data.token) {
+          setContactToken(data.token);
+          return data.token;
+        }
       }
     } catch {
       // ignore
     }
+    return null;
   }, []);
 
   useEffect(() => {
-    fetchContactChallenge();
-  }, [fetchContactChallenge]);
+    fetchContactToken();
+  }, [fetchContactToken]);
 
   const handleSelectServiceAndOrder = (service: ServiceType) => {
     setPreselectedService(service);
@@ -163,6 +155,7 @@ export default function App() {
     setContactStatus(null);
     setContactSending(true);
     try {
+      const activeToken = contactToken || (await fetchContactToken());
       const res = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -171,8 +164,7 @@ export default function App() {
           phone: contactForm.phone,
           message: contactForm.message,
           website: contactForm.honeypot,
-          challengeToken: contactChallenge?.token,
-          challengeAnswer: contactChallengeAnswer,
+          challengeToken: activeToken,
         }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -181,12 +173,12 @@ export default function App() {
           type: 'error',
           text: data.error || 'تعذر إرسال الرسالة.',
         });
-        fetchContactChallenge();
+        fetchContactToken();
         return;
       }
       setContactStatus({ type: 'success', text: t.contact.successMsg });
       setContactForm({ name: '', phone: '', message: '', honeypot: '' });
-      fetchContactChallenge();
+      fetchContactToken();
     } catch {
       setContactStatus({
         type: 'error',
@@ -1018,37 +1010,6 @@ export default function App() {
                       className="w-full rounded-xl border border-neutral-300 dark:border-neutral-700 bg-[#F7F9FC] dark:bg-[#091322] px-4 py-3 text-sm text-[#0B1B32] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0E3263]"
                     />
                   </div>
-
-                  {contactChallenge && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F7F9FC] dark:bg-[#091322] border border-neutral-200 dark:border-neutral-800">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-[#0B1B32] dark:text-white">
-                        <ShieldCheck className="w-4 h-4 text-[#0E3263] dark:text-[#38BDF8]" />
-                        <span>
-                          {t.orderWizard.captchaQuestion(
-                            contactChallenge.a,
-                            contactChallenge.b
-                          )}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          required
-                          value={contactChallengeAnswer}
-                          onChange={(e) => setContactChallengeAnswer(e.target.value)}
-                          className="w-20 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#112238] px-2.5 py-1.5 text-center text-sm font-bold tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={fetchContactChallenge}
-                          className="p-1.5 text-neutral-500 hover:text-[#0E3263]"
-                          aria-label="Refresh verification"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
 
                   {contactStatus && (
                     <div
