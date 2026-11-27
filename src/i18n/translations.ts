@@ -26,7 +26,7 @@ export const COPY = {
       kicker: 'الديوانية - حولي الجامعة - قرب جامعة القادسية',
       title: 'كل ما تحتاجه من الطباعة… في مكان واحد',
       subtitle:
-        'من طباعة الملازم والمحاضرات اليومية إلى تجليد رسائل الماجستير والدكتوراه والبوسترات الهندسية بدقة لونية عالية وتسليم سريع لطلبة وأساتذة الجامعة.',
+        'من طباعة الملازم والكتب المدرسية إلى تجليد البحوث والبوسترات والسجلات الرسمية بدقة لونية عالية وتسليم سريع لجميع الطلبة والمدارس والمعاهد وأصحاب المشاريع.',
       primaryCta: 'ارفع ملفك الآن',
       secondaryCta: 'تواصل معنا',
       statTurnaroundLabel: 'سرعة التنفيذ',
@@ -140,7 +140,7 @@ export const COPY = {
         {
           num: '٠٤',
           title: 'استلم طلبك',
-          desc: 'استلم مطبوعاتك جاهزة من مقر المطبعة في جامعة القادسية أو اطلب التوصيل.',
+          desc: 'استلم مطبوعاتك جاهزة من مقر المطبعة في حولي الجامعة أو اطلب التوصيل داخل الديوانية.',
         },
       ],
     },
@@ -259,8 +259,8 @@ export const COPY = {
       lamination: 'تغليف حراري (لامينيشن)',
     } as Record<BindingType, string>,
     deliveryMethodLabels: {
-      pickup: 'استلام من المطبعة (جامعة القادسية)',
-      delivery: 'توصيل داخل الجامعة / الديوانية',
+      pickup: 'استلام من مقر المطبعة (حولي الجامعة)',
+      delivery: 'توصيل داخل الديوانية',
     } as Record<DeliveryMethod, string>,
     statusLabels: {
       new: 'جديد',
@@ -293,9 +293,9 @@ export const COPY = {
     },
     whyUs: {
       kicker: 'من نحن ولماذا تختارنا',
-      title: 'شريكك الموثوق للطباعة في جامعة القادسية',
+      title: 'شريكك الموثوق للطباعة في الديوانية',
       subtitle:
-        'تخدم مطبعة جامعة القادسية آلاف الطلبة والباحثين وأصحاب الأعمال في الديوانية عبر منظومة طباعة حديثة تجمع بين السعر الطلابي المناسب والالتزام التام بالمواعيد.',
+        'تخدم مطبعة جامعة القادسية جميع الطلبة والمدارس والمعاهد التدريسية وأصحاب المشاريع ودوائر الدولة في الديوانية عبر منظومة طباعة حديثة تجمع بين السعر المناسب والالتزام التام بالمواعيد.',
       reasons: [
         {
           title: 'جودة طباعة عالية',
@@ -307,15 +307,15 @@ export const COPY = {
         },
         {
           title: 'أسعار مناسبة للطلبة',
-          desc: 'تسعيرة مدروسة تلائم طلبة الجامعات مع خصم للطباعة على الوجهين.',
+          desc: 'تسعيرة مدروسة تلائم الطلبة والمؤسسات وأصحاب المشاريع مع خصم للطباعة على الوجهين.',
         },
         {
           title: 'دقة في الألوان',
           desc: 'معايرة لونية دقيقة للبوسترات المعمارية، الخرائط، والصور الفوتوغرافية.',
         },
         {
-          title: 'خدمة داخل الحرم الجامعي',
-          desc: 'موقع قريب ومباشر في جامعة القادسية يغنيك عن عناء التنقل والانتظار.',
+          title: 'موقع مركزي في الديوانية',
+          desc: 'موقع واضح وسهل الوصول في حولي الجامعة – قرب جامعة القادسية لخدمة الجميع دون عناء.',
         },
       ],
     },
@@ -363,7 +363,7 @@ export const COPY = {
         },
         {
           q: 'هل تتوفر خدمة التوصيل أم الاستلام من المطبعة فقط؟',
-          a: 'يمكنك الاستلام مباشرة من مقر المطبعة في جامعة القادسية، أو اختيار التوصيل داخل الحرم الجامعي وفي مدينة الديوانية.',
+          a: 'يمكنك الاستلام مباشرة من مقر المطبعة في الديوانية (حولي الجامعة - قرب جامعة القادسية)، أو اختيار خدمة التوصيل داخل الديوانية.',
         },
         {
           q: 'كيف أتابع حالة طلبي بعد الإرسال؟',
@@ -373,7 +373,7 @@ export const COPY = {
     },
     contact: {
       kicker: 'تواصل معنا',
-      title: 'زورونا في جامعة القادسية أو راسلونا مباشرة',
+      title: 'زورونا في مطبعتنا او تواصلوا معنا مباشرة',
       subtitle: 'فريقنا جاهز للإجابة عن استفساراتكم حول الطباعة الجماعية، رسائل التخرج، والعقود الدورية.',
       addressLabel: 'العنوان',
       addressValue: 'الديوانية - حولي الجامعة - قرب جامعة القادسية',
@@ -393,7 +393,7 @@ export const COPY = {
     },
     footer: {
       aboutText:
-        'منصة الطباعة الجامعية الأولى في الديوانية لخدمة طلبة وأساتذة جامعة القادسية والمجتمع المحلي بأعلى معايير الجودة والسرعة.',
+        'منصة الطباعة المتكاملة في الديوانية لخدمة جميع الطلبة والمدارس والمعاهد التدريسية وأصحاب المشاريع ودوائر الدولة بأعلى معايير الجودة والسرعة.',
       quickLinksTitle: 'روابط سريعة',
       contactTitle: 'بيانات التواصل',
       adminPortalBtn: 'لوحة تحكم الإدارة',
@@ -417,7 +417,7 @@ export const COPY = {
       kicker: 'Al-Diwaniyah - Hawli Al-Jamia - Near University of Al-Qadisiyah',
       title: 'Everything you need in print… in one place',
       subtitle:
-        'From daily lecture handouts to gold-stamped thesis binding and large-format engineering posters, delivered with calibrated color accuracy for students and faculty.',
+        'From lecture notes and school textbooks to thesis binding, commercial posters, and official ledgers—delivered with color accuracy for students, schools, institutes, and business owners.',
       primaryCta: 'Upload Your File',
       secondaryCta: 'Contact Us',
       statTurnaroundLabel: 'Turnaround',
@@ -531,7 +531,7 @@ export const COPY = {
         {
           num: '04',
           title: 'Pick Up or Receive',
-          desc: 'Collect your finished prints at Al-Qadisiyah University Press or request delivery.',
+          desc: 'Collect your finished prints at our press in Hawli Al-Jamia or request delivery across Al-Diwaniyah.',
         },
       ],
     },
@@ -650,8 +650,8 @@ export const COPY = {
       lamination: 'Lamination',
     } as Record<BindingType, string>,
     deliveryMethodLabels: {
-      pickup: 'Campus Press Pickup',
-      delivery: 'Campus / City Delivery',
+      pickup: 'Press Pickup (Hawli Al-Jamia)',
+      delivery: 'Delivery across Al-Diwaniyah',
     } as Record<DeliveryMethod, string>,
     statusLabels: {
       new: 'New',
@@ -684,9 +684,9 @@ export const COPY = {
     },
     whyUs: {
       kicker: 'About & Advantages',
-      title: 'Your trusted printing partner at University of Al-Qadisiyah',
+      title: 'Your trusted printing partner in Al-Diwaniyah',
       subtitle:
-        'We serve thousands of students, researchers, and local businesses across Al-Diwaniyah with dependable turnaround times and student-friendly rates.',
+        'Al-Qadisiyah University Press serves all students, schools, training institutes, business owners, and public offices across Al-Diwaniyah with dependable speed and fair pricing.',
       reasons: [
         {
           title: 'High Print Quality',
@@ -697,16 +697,16 @@ export const COPY = {
           desc: 'Same-day preparation for lecture notes and priority scheduling for theses.',
         },
         {
-          title: 'Student-Friendly Pricing',
-          desc: 'Transparent rates built for university budgets with double-sided discounts.',
+          title: 'Fair Rates for Everyone',
+          desc: 'Transparent pricing tailored for students, schools, institutes, and businesses with double-sided discounts.',
         },
         {
           title: 'Calibrated Color Accuracy',
           desc: 'Faithful color reproduction for architecture boards, diagrams, and photos.',
         },
         {
-          title: 'On-Campus Convenience',
-          desc: 'Located right at Al-Qadisiyah University so you can order online and pick up effortlessly.',
+          title: 'Central Location in Al-Diwaniyah',
+          desc: 'Conveniently located in Hawli Al-Jamia near Al-Qadisiyah University for effortless pickup.',
         },
       ],
     },
@@ -754,7 +754,7 @@ export const COPY = {
         },
         {
           q: 'Do you offer delivery or campus pickup?',
-          a: 'You can pick up directly from Al-Qadisiyah University Press or select delivery across campus and Al-Diwaniyah.',
+          a: 'You can pick up directly from our press in Hawli Al-Jamia (near University of Al-Qadisiyah) or request delivery across Al-Diwaniyah.',
         },
         {
           q: 'How do I follow up on my order?',
@@ -764,7 +764,7 @@ export const COPY = {
     },
     contact: {
       kicker: 'Contact Us',
-      title: 'Visit us at Al-Qadisiyah University or send a message',
+      title: 'Visit our press or contact us directly',
       subtitle: 'Reach out for bulk department printing, thesis inquiries, or commercial print quotes.',
       addressLabel: 'Address',
       addressValue: 'Al-Diwaniyah - Hawli Al-Jamia - Near University of Al-Qadisiyah',
@@ -784,7 +784,7 @@ export const COPY = {
     },
     footer: {
       aboutText:
-        'Al-Diwaniyah’s university printing platform serving students, researchers, and local businesses with dependable speed and finish quality.',
+        'Al-Diwaniyah’s comprehensive printing platform serving all students, schools, training institutes, business owners, and public institutions with top quality and speed.',
       quickLinksTitle: 'Quick Links',
       contactTitle: 'Contact Details',
       adminPortalBtn: 'Admin Dashboard',
