@@ -1369,10 +1369,27 @@ Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
         {formError && (
           <div
             role="alert"
-            className="mt-5 flex items-start gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-300 text-sm"
+            className="mt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-300 text-sm"
           >
-            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-            <span>{formError}</span>
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+            {step === 3 && (
+              <a
+                href={`https://wa.me/9647749440964?text=${encodeURIComponent(
+                  lang === 'ar'
+                    ? `مرحباً مطبعة جامعة القادسية، أرغب بإرسال طلب طباعة:\nالاسم: ${customer.fullName}\nالهاتف: ${customer.phone}\nالخدمة: ${t.serviceLabels[specs.serviceType]}\nعدد الملفات: ${files.length} (${totalPages} صفحة)\nالنسخ: ${specs.copies}\nالتكلفة التقديرية: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
+                    : `Hello Al-Qadisiyah University Press, print order request:\nName: ${customer.fullName}\nPhone: ${customer.phone}\nService: ${t.serviceLabels[specs.serviceType]}\nFiles: ${files.length} (${totalPages} pages)\nCopies: ${specs.copies}\nEstimated: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold shrink-0 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>{lang === 'ar' ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
+              </a>
+            )}
           </div>
         )}
 

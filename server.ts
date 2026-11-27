@@ -685,18 +685,26 @@ async function startServer(): Promise<void> {
         pageCount = 1;
       }
 
+      const canonicalMimeMap: Record<'pdf' | 'jpeg' | 'png' | 'webp' | 'tiff', string> = {
+        pdf: 'application/pdf',
+        jpeg: 'image/jpeg',
+        png: 'image/png',
+        webp: 'image/webp',
+        tiff: 'image/tiff',
+      };
+
       const fileMeta: UploadedOrderFile = {
         id: crypto.randomUUID(),
         originalName: fileName,
         storedName,
-        mimeType: String(payload.mimeType || 'application/octet-stream'),
+        mimeType: canonicalMimeMap[detected],
         size: totalWritten,
         pageCount,
         isImage: detected !== 'pdf',
       };
 
       finalFileToClean = null;
-      const fileToken = signToken({ kind: 'staged_file', fileMeta }, 3600);
+      const fileToken = signToken({ kind: 'staged_file', fileMeta }, 7200);
       res.json({ fileToken, file: fileMeta });
     } catch (err) {
       if (chunkDirToClean) {
@@ -809,13 +817,21 @@ async function startServer(): Promise<void> {
               }
             }
 
+            const canonicalMimeMap: Record<'pdf' | 'jpeg' | 'png' | 'webp' | 'tiff', string> = {
+              pdf: 'application/pdf',
+              jpeg: 'image/jpeg',
+              png: 'image/png',
+              webp: 'image/webp',
+              tiff: 'image/tiff',
+            };
+
             processedFiles.push({
               id: crypto.randomUUID(),
               originalName: Buffer.from(f.originalname, 'latin1')
                 .toString('utf8')
                 .slice(0, 180),
               storedName: f.filename,
-              mimeType: f.mimetype,
+              mimeType: canonicalMimeMap[detected],
               size: f.size,
               pageCount,
               isImage: detected !== 'pdf',
@@ -1376,7 +1392,7 @@ async function startServer(): Promise<void> {
     });
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { index: false }));
     app.get('*', (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));

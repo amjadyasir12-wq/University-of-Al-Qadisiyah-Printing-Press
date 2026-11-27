@@ -108,7 +108,7 @@ export const DEFAULT_PRICING: PricingConfig = {
   currencyLabelAr: 'د.ع',
   currencyLabelEn: 'IQD',
   bwPerPageIQD: 50,
-  colorPerPageIQD: 250,
+  colorPerPageIQD: 80,
   doubleSidedDiscountPercent: 15,
   paperTypeExtraPerPageIQD: {
     regular_80g: 0,
@@ -163,6 +163,5 @@ export function calculateEstimatedPriceIQD(
     specs.deliveryMethod === 'delivery' ? pricing.campusDeliveryFeeIQD : 0;
 
   const total = Math.round((perCopyPrintCost + bindingFee) * copies + deliveryFee);
-  // Round to nearest 250 IQD for clean Iraqi Dinar pricing
-  return Math.max(250, Math.round(total / 250) * 250);
+  return Math.max(50, total);
 }
