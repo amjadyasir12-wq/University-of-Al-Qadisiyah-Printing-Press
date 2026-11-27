@@ -204,7 +204,7 @@ export function PrintOrderWizard({
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       let pageCount = 1;
 
-      if (isPdf) {
+      if (isPdf && file.size <= 35 * 1024 * 1024) {
         try {
           const buf = await file.arrayBuffer();
           const pdfDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
@@ -344,7 +344,7 @@ export function PrintOrderWizard({
   };
 
   const submitChunkedOrder = async (activeToken: string | null): Promise<{ order: PrintOrder }> => {
-    const CHUNK_SIZE = 5 * 1024 * 1024;
+    const CHUNK_SIZE = 2 * 1024 * 1024;
     const totalBytes = Math.max(1, totalSizeBytes);
     let uploadedBytes = 0;
     const stagedFileTokens: string[] = [];
@@ -478,7 +478,7 @@ export function PrintOrderWizard({
 
     try {
       let activeToken = challengeToken || (await fetchChallengeToken());
-      const useChunkedDirectly = totalSizeBytes > 10 * 1024 * 1024;
+      const useChunkedDirectly = totalSizeBytes > 1024 * 1024;
 
       let resultOrder: PrintOrder | null = null;
 
@@ -487,7 +487,6 @@ export function PrintOrderWizard({
           const res = await submitChunkedOrder(activeToken);
           resultOrder = res.order;
         } catch (err) {
-          // Retry once with fresh token in case token expired or server restarted
           activeToken = await fetchChallengeToken();
           if (!activeToken) throw err;
           const retryRes = await submitChunkedOrder(activeToken);
@@ -503,9 +502,9 @@ export function PrintOrderWizard({
           res = await submitDirectOrder(activeToken);
         }
 
-        // If 413 Request Entity Too Large, transparently switch to chunked upload
-        if (!res.order && res.status === 413) {
-          activeToken = activeToken || (await fetchChallengeToken());
+        // Fall back to chunked upload if direct multipart fails (413 or proxy/non-400 error)
+        if (!res.order && res.status !== 400) {
+          activeToken = (await fetchChallengeToken()) || activeToken;
           const chunked = await submitChunkedOrder(activeToken);
           resultOrder = chunked.order;
         } else if (!res.order && res.status === 400 && res.error?.includes('التحقق')) {

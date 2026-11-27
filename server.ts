@@ -264,6 +264,9 @@ async function sendNotificationEmail(
         port: smtpPort,
         secure: smtpPort === 465,
         auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 5000,
+        greetingTimeout: 5000,
+        socketTimeout: 8000,
       });
       await transporter.sendMail({
         from: `"مطبعة جامعة القادسية" <${smtpUser}>`,
@@ -421,6 +424,10 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json({ limit: '2mb' }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   // Health & public pricing
   app.get('/api/pricing', (_req, res) => {
@@ -522,7 +529,7 @@ async function startServer(): Promise<void> {
         3600
       );
 
-      res.json({ uploadId, uploadToken, chunkSizeBytes: 5 * 1024 * 1024 });
+      res.json({ uploadId, uploadToken, chunkSizeBytes: 2 * 1024 * 1024 });
     } catch (err) {
       console.error('Upload init error:', err);
       res.status(500).json({ error: 'تعذر بدء رفع الملف.' });
@@ -551,7 +558,7 @@ async function startServer(): Promise<void> {
           chunkIndex < 0 ||
           totalChunks < 1 ||
           chunkIndex >= totalChunks ||
-          totalChunks > 200
+          totalChunks > 500
         ) {
           res.status(400).json({ error: 'بيانات جزء الملف غير صالحة.' });
           return;
@@ -596,7 +603,7 @@ async function startServer(): Promise<void> {
         !/^[0-9a-f-]{36}$/i.test(payload.uploadId) ||
         !Number.isInteger(totalNum) ||
         totalNum < 1 ||
-        totalNum > 200
+        totalNum > 500
       ) {
         res.status(400).json({ error: 'جلسة دمج الملف غير صالحة.' });
         return;
@@ -1361,6 +1368,7 @@ async function startServer(): Promise<void> {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
