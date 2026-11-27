@@ -64,6 +64,17 @@ const ALLOWED_MIMES = new Set([
   'image/x-tiff',
 ]);
 
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '')
+  .trim()
+  .replace(/\/$/, '');
+const GAS_WEBHOOK_URL = (
+  (import.meta.env.VITE_GAS_WEBHOOK_URL as string | undefined) || ''
+).trim();
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 function formatBytes(bytes: number, lang: Language): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -129,7 +140,7 @@ export function PrintOrderWizard({
   const fetchChallengeToken = useCallback(async (): Promise<string | null> => {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        const res = await fetch('/api/security/challenge', {
+        const res = await fetch(apiUrl('/api/security/challenge'), {
           credentials: 'same-origin',
           cache: 'no-store',
         });
@@ -341,6 +352,13 @@ export function PrintOrderWizard({
     let lastStatus = 0;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error(
+            lang === 'ar'
+              ? 'لا يوجد اتصال بالإنترنت حالياً. يرجى التحقق من الشبكة والمحاولة مرة أخرى.'
+              : 'You appear to be offline. Please check your internet connection.'
+          );
+        }
         const res = await fetch(url, {
           ...init,
           credentials: 'same-origin',
@@ -363,14 +381,36 @@ export function PrintOrderWizard({
           await new Promise((r) => setTimeout(r, 1200));
           continue;
         }
+        console.error('[OrderSubmit] API request failed', {
+          url,
+          status: res.status,
+          isHtml: parsed.isHtml,
+          error: parsed.data?.error,
+        });
         if (parsed.data?.error) {
           throw new Error(parsed.data.error);
         }
-        if (res.status === 404) {
+        if (res.status === 413) {
           throw new Error(
             lang === 'ar'
-              ? 'خادم رفع الملفات غير مفعّل على هذا الرابط حالياً. يمكنك إرسال تفاصيل طلبك والملف مباشرة عبر واتساب بالزر المجاور.'
-              : 'The file upload server is not active on this static preview link. You can send your order and file directly via the WhatsApp button.'
+              ? 'حجم الملفات المرسلة كبير جداً على الخادم، يرجى المحاولة بملف أصغر أو عبر واتساب.'
+              : 'Uploaded files exceed the server payload limit.'
+          );
+        }
+        if (res.status === 404) {
+          const err = new Error(
+            lang === 'ar'
+              ? 'خادم رفع الملفات غير مفعّل على هذا الرابط الثابت حالياً. يمكنك إرسال طلبك كاملاً عبر واتساب مباشرة بالزر المجاور.'
+              : 'The backend API is not active on this static preview URL (404). Please send your complete order via the WhatsApp button.'
+          ) as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        if (res.status >= 500) {
+          throw new Error(
+            lang === 'ar'
+              ? `حدث خطأ مؤقت في الخادم (${res.status}). يرجى المحاولة بعد لحظات أو الإرسال عبر واتساب.`
+              : `Temporary server error (${res.status}). Please try again shortly.`
           );
         }
         throw new Error(
@@ -388,6 +428,14 @@ export function PrintOrderWizard({
           await new Promise((r) => setTimeout(r, 1200));
           continue;
         }
+        console.error('[OrderSubmit] Request exception', { url, lastStatus, err });
+        if (isNetworkError) {
+          throw new Error(
+            lang === 'ar'
+              ? 'تعذر الاتصال بالخادم بسبب انقطاع الإنترنت أو تعطل الشبكة. يرجى المحاولة مجدداً أو الإرسال عبر واتساب.'
+              : 'Unable to reach the server due to a network issue. Please retry or send via WhatsApp.'
+          );
+        }
         if (attempt >= retries || !isNetworkError) {
           throw err instanceof Error
             ? err
@@ -402,6 +450,78 @@ export function PrintOrderWizard({
     throw new Error(lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Server connection failed.');
   };
 
+  const submitViaGasWebhook = async (): Promise<PrintOrder> => {
+    const fileToBase64 = (file: File): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          resolve(result.includes(',') ? result.split(',')[1] : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+
+    const encodedFiles = await Promise.all(
+      files.map(async (f) => ({
+        name: f.name,
+        mimeType: f.file.type || 'application/pdf',
+        size: f.size,
+        pageCount: f.pageCount,
+        isImage: f.isImage,
+        base64: f.size <= 25 * 1024 * 1024 ? await fileToBase64(f.file) : '',
+      }))
+    );
+
+    const orderNumber = `QUP-${new Date().getFullYear().toString().slice(-2)}${Math.floor(
+      10000 + Math.random() * 89999
+    )}`;
+    const payload = {
+      orderNumber,
+      customer,
+      specs,
+      totalPages,
+      totalSizeBytes,
+      estimatedPriceIQD: estimatedPrice,
+      files: encodedFiles,
+    };
+
+    const res = await fetch(GAS_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(`Webhook HTTP ${res.status}`);
+    }
+
+    return {
+      id: `${Date.now()}`,
+      orderNumber,
+      createdAt: new Date().toISOString(),
+      status: 'new',
+      files: files.map((f) => ({
+        id: f.id,
+        originalName: f.name,
+        storedName: f.name,
+        mimeType: f.file.type || 'application/pdf',
+        size: f.size,
+        pageCount: f.pageCount,
+        isImage: f.isImage,
+      })),
+      totalPages,
+      totalSizeBytes,
+      specs,
+      customer: {
+        fullName: customer.fullName.trim(),
+        phone: customer.phone.trim(),
+        email: customer.email.trim() || undefined,
+      },
+      estimatedPriceIQD: estimatedPrice,
+      emailNotificationStatus: 'sent',
+    };
+  };
+
   const submitChunkedOrder = async (activeToken: string | null): Promise<{ order: PrintOrder }> => {
     const CHUNK_SIZE = 2 * 1024 * 1024;
     const totalBytes = Math.max(1, totalSizeBytes);
@@ -413,7 +533,7 @@ export function PrintOrderWizard({
         uploadId: string;
         uploadToken: string;
         chunkSizeBytes?: number;
-      }>('/api/uploads/init', {
+      }>(apiUrl('/api/uploads/init'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -439,7 +559,7 @@ export function PrintOrderWizard({
         chunkForm.append('totalChunks', String(totalChunks));
         chunkForm.append('chunk', blob, `part-${chunkIndex}`);
 
-        await fetchJsonWithRetry<{ ok: boolean }>('/api/uploads/chunk', {
+        await fetchJsonWithRetry<{ ok: boolean }>(apiUrl('/api/uploads/chunk'), {
           method: 'POST',
           body: chunkForm,
         });
@@ -448,19 +568,22 @@ export function PrintOrderWizard({
         setUploadPercent(Math.min(95, Math.round((uploadedBytes / totalBytes) * 95)));
       }
 
-      const completed = await fetchJsonWithRetry<{ fileToken: string }>('/api/uploads/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uploadToken: initData.uploadToken,
-          totalChunks,
-          clientPageCount: item.pageCount,
-        }),
-      });
+      const completed = await fetchJsonWithRetry<{ fileToken: string }>(
+        apiUrl('/api/uploads/complete'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uploadToken: initData.uploadToken,
+            totalChunks,
+            clientPageCount: item.pageCount,
+          }),
+        }
+      );
       stagedFileTokens.push(completed.fileToken);
     }
 
-    const orderRes = await fetchJsonWithRetry<{ order: PrintOrder }>('/api/orders', {
+    const orderRes = await fetchJsonWithRetry<{ order: PrintOrder }>(apiUrl('/api/orders'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -495,7 +618,7 @@ export function PrintOrderWizard({
 
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/orders');
+      xhr.open('POST', apiUrl('/api/orders'));
       xhr.upload.onprogress = (evt) => {
         if (evt.lengthComputable) {
           setUploadPercent(Math.min(95, Math.round((evt.loaded / evt.total) * 95)));
@@ -511,13 +634,19 @@ export function PrintOrderWizard({
           resolve({ status: xhr.status, isHtml: false, order: parsed.data.order });
           return;
         }
+        console.error('[OrderSubmit] Direct upload failed', {
+          status: xhr.status,
+          isHtml: parsed.isHtml,
+          error: parsed.data?.error,
+        });
         resolve({
           status: xhr.status,
           isHtml: parsed.isHtml,
           error: parsed.data?.error,
         });
       };
-      xhr.onerror = () =>
+      xhr.onerror = () => {
+        console.error('[OrderSubmit] XHR network error');
         reject(
           new Error(
             lang === 'ar'
@@ -525,6 +654,7 @@ export function PrintOrderWizard({
               : 'Network connection error. Please try again.'
           )
         );
+      };
       xhr.send(formData);
     });
   };
@@ -546,23 +676,46 @@ export function PrintOrderWizard({
           const res = await submitChunkedOrder(activeToken);
           resultOrder = res.order;
         } catch (err) {
-          activeToken = await fetchChallengeToken();
-          if (!activeToken) throw err;
-          const retryRes = await submitChunkedOrder(activeToken);
-          resultOrder = retryRes.order;
+          const errStatus = (err as Error & { status?: number })?.status;
+          if (errStatus === 404) {
+            if (GAS_WEBHOOK_URL) {
+              resultOrder = await submitViaGasWebhook();
+            } else {
+              throw err;
+            }
+          } else {
+            activeToken = await fetchChallengeToken();
+            if (!activeToken) throw err;
+            const retryRes = await submitChunkedOrder(activeToken);
+            resultOrder = retryRes.order;
+          }
         }
       } else {
         let res = await submitDirectOrder(activeToken);
 
-        // Retry on transient proxy/warmup HTML or stale token
-        if (!res.order && (res.status === 502 || res.status === 503 || res.status === 504 || res.isHtml)) {
+        // Retry on transient proxy/warmup HTML
+        if (
+          !res.order &&
+          res.status !== 404 &&
+          (res.status === 502 || res.status === 503 || res.status === 504 || res.isHtml)
+        ) {
           await new Promise((r) => setTimeout(r, 1200));
           activeToken = (await fetchChallengeToken()) || activeToken;
           res = await submitDirectOrder(activeToken);
         }
 
-        // Fall back to chunked upload if direct multipart fails (413 or proxy/non-400 error)
-        if (!res.order && res.status !== 400) {
+        if (!res.order && res.status === 404) {
+          if (GAS_WEBHOOK_URL) {
+            resultOrder = await submitViaGasWebhook();
+          } else {
+            throw new Error(
+              lang === 'ar'
+                ? 'خادم رفع الملفات غير مفعّل على هذا الرابط الثابت حالياً (404). يمكنك إرسال طلبك كاملاً عبر واتساب مباشرة بالزر المجاور.'
+                : 'The backend API is not active on this static preview URL (404). Please send your complete order via the WhatsApp button.'
+            );
+          }
+        } else if (!res.order && res.status !== 400) {
+          // Fall back to chunked upload if direct multipart fails (413 or proxy error)
           activeToken = (await fetchChallengeToken()) || activeToken;
           const chunked = await submitChunkedOrder(activeToken);
           resultOrder = chunked.order;
@@ -593,6 +746,7 @@ export function PrintOrderWizard({
       setSubmittedOrder(resultOrder);
       fetchChallengeToken();
     } catch (err) {
+      console.error('[OrderSubmit] Final error:', err);
       setFormError(err instanceof Error ? err.message : 'حدث خطأ أثناء الإرسال.');
       fetchChallengeToken();
     } finally {
@@ -1387,8 +1541,38 @@ Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
               <a
                 href={`https://wa.me/9647749440964?text=${encodeURIComponent(
                   lang === 'ar'
-                    ? `مرحباً مطبعة جامعة القادسية، أرغب بإرسال طلب طباعة:\nالاسم: ${customer.fullName}\nالهاتف: ${customer.phone}\nالخدمة: ${t.serviceLabels[specs.serviceType]}\nعدد الملفات: ${files.length} (${totalPages} صفحة)\nالنسخ: ${specs.copies}\nالتكلفة التقديرية: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
-                    : `Hello Al-Qadisiyah University Press, print order request:\nName: ${customer.fullName}\nPhone: ${customer.phone}\nService: ${t.serviceLabels[specs.serviceType]}\nFiles: ${files.length} (${totalPages} pages)\nCopies: ${specs.copies}\nEstimated: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
+                    ? `مرحباً مطبعة جامعة القادسية، أرغب بإرسال طلب طباعة:
+الاسم: ${customer.fullName}
+الهاتف: ${customer.phone}
+الاستلام: ${t.deliveryMethodLabels[specs.deliveryMethod]}${
+                        specs.deliveryMethod === 'delivery' && specs.deliveryAddress
+                          ? ` (${specs.deliveryAddress})`
+                          : ''
+                      }
+الخدمة: ${t.serviceLabels[specs.serviceType]}
+الورق والمقاس: ${t.paperTypeLabels[specs.paperType]} (${specs.paperSize})
+الطباعة: ${t.printColorLabels[specs.printColor]} · ${t.printSidesLabels[specs.printSides]}
+عدد النسخ: ${specs.copies}
+التجليد: ${t.bindingLabels[specs.binding]}
+تاريخ التسليم: ${specs.deliveryDate}
+الملفات (${files.length} - إجمالي ${totalPages} صفحة): ${files
+                        .map((f) => `${f.name} (${f.pageCount} ص)`)
+                        .join('، ')}
+التكلفة التقديرية: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
+                    : `Hello Al-Qadisiyah University Press, print order request:
+Name: ${customer.fullName}
+Phone: ${customer.phone}
+Delivery: ${t.deliveryMethodLabels[specs.deliveryMethod]}
+Service: ${t.serviceLabels[specs.serviceType]}
+Paper: ${t.paperTypeLabels[specs.paperType]} (${specs.paperSize})
+Mode: ${t.printColorLabels[specs.printColor]} · ${t.printSidesLabels[specs.printSides]}
+Copies: ${specs.copies}
+Binding: ${t.bindingLabels[specs.binding]}
+Delivery Date: ${specs.deliveryDate}
+Files (${files.length}, ${totalPages} pages): ${files
+                        .map((f) => `${f.name} (${f.pageCount}p)`)
+                        .join(', ')}
+Estimated Total: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
