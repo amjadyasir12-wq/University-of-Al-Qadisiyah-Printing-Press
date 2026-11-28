@@ -1,13 +1,11 @@
-import 'dotenv/config';
 import path from 'node:path';
 import express from 'express';
-import { createApiApp } from './server/app.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
 
 async function startServer(): Promise<void> {
-  const app = createApiApp({ attachApiNotFound: true });
+  const app = express();
 
   if (process.env.NODE_ENV !== 'production') {
     const vitePromise = import('vite').then(({ createServer: createViteServer }) =>

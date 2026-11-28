@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PDFDocument } from 'pdf-lib';
 import {
   AlertCircle,
@@ -6,11 +6,14 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   FileText,
   Image as ImageIcon,
   MessageCircle,
   Minus,
   Plus,
+  Send,
+  Share2,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
@@ -30,7 +33,6 @@ import {
   type ServiceType,
 } from '../types';
 import { PressLogo } from './PressLogo';
-import { apiUrl, parseJsonText } from '../lib/api';
 
 interface ClientFileItem {
   id: string;
@@ -50,6 +52,9 @@ interface PrintOrderWizardProps {
   customLogoUrl?: string | null;
 }
 
+const WHATSAPP_NUMBER = '9647749440964';
+const TELEGRAM_HANDLE = 'qaprit1';
+
 const ALLOWED_EXTS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'tiff', 'tif']);
 const ALLOWED_MIMES = new Set([
   'application/pdf',
@@ -65,10 +70,6 @@ const ALLOWED_MIMES = new Set([
   'image/x-tiff',
 ]);
 
-const GAS_WEBHOOK_URL = (
-  (import.meta.env.VITE_GAS_WEBHOOK_URL as string | undefined) || ''
-).trim();
-
 function formatBytes(bytes: number, lang: Language): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -79,6 +80,20 @@ function getDefaultDeliveryDate(): string {
   const d = new Date();
   d.setDate(d.getDate() + 1);
   return d.toISOString().split('T')[0];
+}
+
+function generateOrderNumber(): string {
+  const yr = new Date().getFullYear().toString().slice(-2);
+  const rand = Math.floor(10000 + Math.random() * 89999);
+  return `QUP-${yr}${rand}`;
+}
+
+function TelegramIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M9.9 15.6l-.4 4.2c.6 0 .8-.2 1.1-.5l2.6-2.5 5.4 4c1 .6 1.7.3 1.9-.9l3.5-16.3c.3-1.4-.5-2-1.5-1.6L2.1 9.9C.7 10.4.7 11.2 1.8 11.6l5.2 1.6L19.1 5.6c.6-.4 1.1-.2.7.2L9.9 15.6z" />
+    </svg>
+  );
 }
 
 export function PrintOrderWizard({
@@ -117,13 +132,15 @@ export function PrintOrderWizard({
     phone: '',
     email: '',
   });
-  const [honeypot, setHoneypot] = useState('');
-  const [challengeToken, setChallengeToken] = useState<string | null>(null);
 
+  const [orderNumber, setOrderNumber] = useState<string>(() => generateOrderNumber());
   const [formError, setFormError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [uploadPercent, setUploadPercent] = useState(0);
-  const [submittedOrder, setSubmittedOrder] = useState<PrintOrder | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [submittedOrder, setSubmittedOrder] = useState<{
+    order: PrintOrder;
+    channel: 'whatsapp' | 'telegram' | 'share';
+  } | null>(null);
 
   useEffect(() => {
     if (preselectedService) {
@@ -131,38 +148,6 @@ export function PrintOrderWizard({
     }
   }, [preselectedService]);
 
-  const fetchChallengeToken = useCallback(async (): Promise<string | null> => {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      try {
-        const res = await fetch(apiUrl('/api/security/challenge'), {
-          credentials: 'same-origin',
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const ct = res.headers.get('content-type') || '';
-          if (ct.includes('application/json')) {
-            const data = (await res.json()) as { token?: string };
-            if (data.token) {
-              setChallengeToken(data.token);
-              return data.token;
-            }
-          }
-        }
-      } catch {
-        // retry on transient network/warmup error
-      }
-      if (attempt < 3) {
-        await new Promise((r) => setTimeout(r, 800));
-      }
-    }
-    return null;
-  }, []);
-
-  useEffect(() => {
-    fetchChallengeToken();
-  }, [fetchChallengeToken]);
-
-  // Cleanup preview URLs on unmount
   useEffect(() => {
     return () => {
       files.forEach((f) => {
@@ -185,6 +170,22 @@ export function PrintOrderWizard({
     () => calculateEstimatedPriceIQD(Math.max(1, totalPages), specs, pricing),
     [totalPages, specs, pricing]
   );
+
+  const canShareFiles = useMemo(() => {
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.share !== 'function' ||
+      typeof navigator.canShare !== 'function' ||
+      files.length === 0
+    ) {
+      return false;
+    }
+    try {
+      return navigator.canShare({ files: files.map((f) => f.file) });
+    } catch {
+      return false;
+    }
+  }, [files]);
 
   const handleFilesAdded = async (incomingList: FileList | File[]) => {
     setFileError(null);
@@ -313,417 +314,161 @@ export function PrintOrderWizard({
     setStep((s) => Math.max(0, s - 1));
   };
 
-  const fetchJsonWithRetry = async <T,>(
-    url: string,
-    init: RequestInit,
-    retries = 6
-  ): Promise<T> => {
-    let lastStatus = 0;
-    for (let attempt = 0; attempt <= retries; attempt++) {
-      try {
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-          throw new Error(
-            lang === 'ar'
-              ? 'لا يوجد اتصال بالإنترنت حالياً. يرجى التحقق من الشبكة والمحاولة مرة أخرى.'
-              : 'You appear to be offline. Please check your internet connection.'
-          );
-        }
-        const res = await fetch(url, {
-          ...init,
-          credentials: 'same-origin',
-          cache: 'no-store',
-        });
-        lastStatus = res.status;
-        const text = await res.text();
-        const parsed = parseJsonText<T>(res.status, text);
-        if (parsed.ok && parsed.data) {
-          return parsed.data;
-        }
-        if (
-          res.status !== 404 &&
-          (res.status === 502 ||
-            (res.status === 503 && !parsed.data?.error) ||
-            res.status === 504 ||
-            parsed.isHtml) &&
-          attempt < retries
-        ) {
-          await new Promise((r) => setTimeout(r, 1200));
-          continue;
-        }
-        console.error('[OrderSubmit] API request failed', {
-          url,
-          status: res.status,
-          isHtml: parsed.isHtml,
-          error: parsed.data?.error,
-        });
-        if (parsed.data?.error) {
-          const err = new Error(parsed.data.error) as Error & { status?: number };
-          err.status = res.status;
-          throw err;
-        }
-        if (res.status === 413) {
-          throw new Error(
-            lang === 'ar'
-              ? 'حجم الملفات المرسلة كبير جداً على الخادم، يرجى المحاولة بملف أصغر أو عبر واتساب.'
-              : 'Uploaded files exceed the server payload limit.'
-          );
-        }
-        if (res.status === 404) {
-          const err = new Error(
-            lang === 'ar'
-              ? 'خادم رفع الملفات غير مفعّل على هذا الرابط الثابت حالياً. يمكنك إرسال طلبك كاملاً عبر واتساب مباشرة بالزر المجاور.'
-              : 'The backend API is not active on this static preview URL (404). Please send your complete order via the WhatsApp button.'
-          ) as Error & { status?: number };
-          err.status = 404;
-          throw err;
-        }
-        if (res.status >= 500) {
-          throw new Error(
-            lang === 'ar'
-              ? `حدث خطأ مؤقت في الخادم (${res.status}). يرجى المحاولة بعد لحظات أو الإرسال عبر واتساب.`
-              : `Temporary server error (${res.status}). Please try again shortly.`
-          );
-        }
-        throw new Error(
-          lang === 'ar'
-            ? `تعذر إكمال الإرسال (رمز الاستجابة: ${res.status}). يرجى المحاولة مرة أخرى.`
-            : `Unable to complete submission (HTTP ${res.status}). Please try again.`
-        );
-      } catch (err) {
-        const isNetworkError =
-          err instanceof TypeError ||
-          (err instanceof Error &&
-            (err.message.includes('Failed to fetch') ||
-              err.message.includes('NetworkError')));
-        if (isNetworkError && attempt < retries) {
-          await new Promise((r) => setTimeout(r, 1200));
-          continue;
-        }
-        console.error('[OrderSubmit] Request exception', { url, lastStatus, err });
-        if (isNetworkError) {
-          throw new Error(
-            lang === 'ar'
-              ? 'تعذر الاتصال بالخادم بسبب انقطاع الإنترنت أو تعطل الشبكة. يرجى المحاولة مجدداً أو الإرسال عبر واتساب.'
-              : 'Unable to reach the server due to a network issue. Please retry or send via WhatsApp.'
-          );
-        }
-        if (attempt >= retries || !isNetworkError) {
-          throw err instanceof Error
-            ? err
-            : new Error(
-                lang === 'ar'
-                  ? `تعذر معالجة الطلب حالياً (${lastStatus || 'network'}).`
-                  : 'Unable to process the request right now.'
-              );
-        }
+  const currencyLabel =
+    lang === 'ar' ? pricing.currencyLabelAr : pricing.currencyLabelEn;
+
+  const buildOrderSnapshot = (refNumber: string): PrintOrder => ({
+    id: refNumber,
+    orderNumber: refNumber,
+    createdAt: new Date().toISOString(),
+    status: 'new',
+    files: files.map((f) => ({
+      id: f.id,
+      originalName: f.name,
+      storedName: f.name,
+      mimeType: f.file.type || (f.isImage ? 'image/jpeg' : 'application/pdf'),
+      size: f.size,
+      pageCount: f.pageCount,
+      isImage: f.isImage,
+    })),
+    totalPages,
+    totalSizeBytes,
+    specs,
+    customer: {
+      fullName: customer.fullName.trim(),
+      phone: customer.phone.trim(),
+      email: customer.email.trim() || undefined,
+    },
+    estimatedPriceIQD: estimatedPrice,
+    emailNotificationStatus: 'logged',
+  });
+
+  const buildOrderSummaryText = (order: PrintOrder): string => {
+    const currency = lang === 'ar' ? pricing.currencyLabelAr : pricing.currencyLabelEn;
+    const filesList = order.files
+      .map(
+        (f, i) =>
+          `${i + 1}. ${f.originalName} (${f.pageCount} ${w.pagesUnit} · ${formatBytes(f.size, lang)})`
+      )
+      .join('\n');
+
+    const sizeLabel =
+      order.specs.paperSize === 'custom' && order.specs.customDimensions
+        ? `${t.paperSizeLabels.custom} (${order.specs.customDimensions})`
+        : t.paperSizeLabels[order.specs.paperSize];
+
+    const deliveryLine =
+      order.specs.deliveryMethod === 'delivery' && order.specs.deliveryAddress
+        ? `${t.deliveryMethodLabels[order.specs.deliveryMethod]} — ${order.specs.deliveryAddress}`
+        : t.deliveryMethodLabels[order.specs.deliveryMethod];
+
+    if (lang === 'ar') {
+      return `طلب طباعة جديد — مطبعة جامعة القادسية
+رقم الطلب: ${order.orderNumber}
+——————————————
+👤 الاسم: ${order.customer.fullName}
+📱 الهاتف: ${order.customer.phone}${order.customer.email ? `\n📧 البريد: ${order.customer.email}` : ''}
+🚚 الاستلام: ${deliveryLine}
+📅 تاريخ التسليم المطلوب: ${order.specs.deliveryDate}
+——————————————
+🖨️ الخدمة: ${t.serviceLabels[order.specs.serviceType]}
+📄 نوع الورق والمقاس: ${t.paperTypeLabels[order.specs.paperType]} (${sizeLabel})
+🎨 الطباعة: ${t.printColorLabels[order.specs.printColor]} · ${t.printSidesLabels[order.specs.printSides]}
+🔢 عدد النسخ: ${order.specs.copies}
+📚 التجليد: ${t.bindingLabels[order.specs.binding]}
+——————————————
+📎 الملفات (${order.files.length} · إجمالي ${order.totalPages} صفحة):
+${filesList}${order.specs.notes ? `\n\n📝 ملاحظات: ${order.specs.notes}` : ''}
+——————————————
+💰 التكلفة التقديرية: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
+    }
+
+    return `New Print Order — Al-Qadisiyah University Press
+Order Ref: ${order.orderNumber}
+——————————————
+Name: ${order.customer.fullName}
+Phone: ${order.customer.phone}${order.customer.email ? `\nEmail: ${order.customer.email}` : ''}
+Delivery: ${deliveryLine}
+Requested Date: ${order.specs.deliveryDate}
+——————————————
+Service: ${t.serviceLabels[order.specs.serviceType]}
+Paper: ${t.paperTypeLabels[order.specs.paperType]} (${sizeLabel})
+Print Mode: ${t.printColorLabels[order.specs.printColor]} · ${t.printSidesLabels[order.specs.printSides]}
+Copies: ${order.specs.copies}
+Binding: ${t.bindingLabels[order.specs.binding]}
+——————————————
+Files (${order.files.length}, ${order.totalPages} pages):
+${filesList}${order.specs.notes ? `\n\nNotes: ${order.specs.notes}` : ''}
+——————————————
+Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
+  };
+
+  const buildWhatsappOrderLink = (order: PrintOrder): string => {
+    const text = buildOrderSummaryText(order);
+    return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
+  };
+
+  const buildTelegramOrderLink = (order: PrintOrder): string => {
+    const text = buildOrderSummaryText(order);
+    return `https://t.me/${TELEGRAM_HANDLE}?text=${encodeURIComponent(text)}`;
+  };
+
+  const currentSnapshot = useMemo(
+    () => buildOrderSnapshot(orderNumber),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orderNumber, files, totalPages, totalSizeBytes, specs, customer, estimatedPrice, lang]
+  );
+
+  const copySummarySilently = async (text: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedSummary(true);
+        setTimeout(() => setCopiedSummary(false), 3000);
       }
+    } catch {
+      // Clipboard optional; link already carries full text
     }
-    throw new Error(lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Server connection failed.');
   };
 
-  const submitViaGasWebhook = async (): Promise<PrintOrder> => {
-    const fileToBase64 = (file: File): Promise<string> =>
-      new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result || '');
-          resolve(result.includes(',') ? result.split(',')[1] : result);
-        };
-        reader.onerror = () => reject(new Error('Failed to read file'));
-        reader.readAsDataURL(file);
-      });
-
-    const encodedFiles = await Promise.all(
-      files.map(async (f) => ({
-        name: f.name,
-        mimeType: f.file.type || 'application/pdf',
-        size: f.size,
-        pageCount: f.pageCount,
-        isImage: f.isImage,
-        base64: f.size <= 25 * 1024 * 1024 ? await fileToBase64(f.file) : '',
-      }))
-    );
-
-    const orderNumber = `QUP-${new Date().getFullYear().toString().slice(-2)}${Math.floor(
-      10000 + Math.random() * 89999
-    )}`;
-    const payload = {
-      orderNumber,
-      customer,
-      specs,
-      totalPages,
-      totalSizeBytes,
-      estimatedPriceIQD: estimatedPrice,
-      files: encodedFiles,
-    };
-
-    const res = await fetch(GAS_WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      throw new Error(`Webhook HTTP ${res.status}`);
+  const handleChannelClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    channel: 'whatsapp' | 'telegram'
+  ) => {
+    if (!validateStep(0) || !validateStep(1) || !validateStep(2)) {
+      e.preventDefault();
+      return;
     }
-
-    return {
-      id: `${Date.now()}`,
-      orderNumber,
-      createdAt: new Date().toISOString(),
-      status: 'new',
-      files: files.map((f) => ({
-        id: f.id,
-        originalName: f.name,
-        storedName: f.name,
-        mimeType: f.file.type || 'application/pdf',
-        size: f.size,
-        pageCount: f.pageCount,
-        isImage: f.isImage,
-      })),
-      totalPages,
-      totalSizeBytes,
-      specs,
-      customer: {
-        fullName: customer.fullName.trim(),
-        phone: customer.phone.trim(),
-        email: customer.email.trim() || undefined,
-      },
-      estimatedPriceIQD: estimatedPrice,
-      emailNotificationStatus: 'sent',
-    };
+    const text = buildOrderSummaryText(currentSnapshot);
+    void copySummarySilently(text);
+    setSubmittedOrder({ order: currentSnapshot, channel });
   };
 
-  const submitChunkedOrder = async (activeToken: string | null): Promise<{ order: PrintOrder }> => {
-    const CHUNK_SIZE = 2 * 1024 * 1024;
-    const totalBytes = Math.max(1, totalSizeBytes);
-    let uploadedBytes = 0;
-    const stagedFileTokens: string[] = [];
-
-    for (const item of files) {
-      const initData = await fetchJsonWithRetry<{
-        uploadId: string;
-        uploadToken: string;
-        chunkSizeBytes?: number;
-      }>(apiUrl('/api/uploads/init'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          website: honeypot,
-          challengeToken: activeToken,
-          fileName: item.name,
-          mimeType: item.file.type,
-          fileSize: item.size,
-        }),
-      });
-
-      const effectiveChunkSize = initData.chunkSizeBytes || CHUNK_SIZE;
-      const totalChunks = Math.max(1, Math.ceil(item.size / effectiveChunkSize));
-
-      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-        const start = chunkIndex * effectiveChunkSize;
-        const end = Math.min(item.size, start + effectiveChunkSize);
-        const blob = item.file.slice(start, end);
-
-        const chunkForm = new FormData();
-        chunkForm.append('uploadToken', initData.uploadToken);
-        chunkForm.append('chunkIndex', String(chunkIndex));
-        chunkForm.append('totalChunks', String(totalChunks));
-        chunkForm.append('chunk', blob, `part-${chunkIndex}`);
-
-        await fetchJsonWithRetry<{ ok: boolean }>(apiUrl('/api/uploads/chunk'), {
-          method: 'POST',
-          body: chunkForm,
-        });
-
-        uploadedBytes += end - start;
-        setUploadPercent(Math.min(95, Math.round((uploadedBytes / totalBytes) * 95)));
-      }
-
-      const completed = await fetchJsonWithRetry<{ fileToken: string }>(
-        apiUrl('/api/uploads/complete'),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uploadToken: initData.uploadToken,
-            totalChunks,
-            clientPageCount: item.pageCount,
-          }),
-        }
-      );
-      stagedFileTokens.push(completed.fileToken);
-    }
-
-    const orderRes = await fetchJsonWithRetry<{ order: PrintOrder }>(apiUrl('/api/orders'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        specs,
-        customer,
-        website: honeypot,
-        challengeToken: activeToken,
-        stagedFileTokens,
-      }),
-    });
-    setUploadPercent(100);
-    return orderRes;
-  };
-
-  const submitDirectOrder = (activeToken: string | null): Promise<{
-    status: number;
-    isHtml: boolean;
-    order?: PrintOrder;
-    error?: string;
-  }> => {
-    const formData = new FormData();
-    files.forEach((f) => {
-      formData.append('files', f.file);
-    });
-    formData.append('clientPageCounts', JSON.stringify(files.map((f) => f.pageCount)));
-    formData.append('specs', JSON.stringify(specs));
-    formData.append('customer', JSON.stringify(customer));
-    formData.append('website', honeypot);
-    if (activeToken) {
-      formData.append('challengeToken', activeToken);
-    }
-
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', apiUrl('/api/orders'));
-      xhr.upload.onprogress = (evt) => {
-        if (evt.lengthComputable) {
-          setUploadPercent(Math.min(95, Math.round((evt.loaded / evt.total) * 95)));
-        }
-      };
-      xhr.onload = () => {
-        const parsed = parseJsonText<{ order?: PrintOrder }>(
-          xhr.status,
-          xhr.responseText || ''
-        );
-        if (parsed.ok && parsed.data?.order) {
-          setUploadPercent(100);
-          resolve({ status: xhr.status, isHtml: false, order: parsed.data.order });
-          return;
-        }
-        console.error('[OrderSubmit] Direct upload failed', {
-          status: xhr.status,
-          isHtml: parsed.isHtml,
-          error: parsed.data?.error,
-        });
-        resolve({
-          status: xhr.status,
-          isHtml: parsed.isHtml,
-          error: parsed.data?.error,
-        });
-      };
-      xhr.onerror = () => {
-        console.error('[OrderSubmit] XHR network error');
-        reject(
-          new Error(
-            lang === 'ar'
-              ? 'تعذر الاتصال بالخادم، يرجى التحقق من الإنترنت والمحاولة مجدداً.'
-              : 'Network connection error. Please try again.'
-          )
-        );
-      };
-      xhr.send(formData);
-    });
-  };
-
-  const handleSubmit = async () => {
+  const handleNativeFileShare = async () => {
     if (!validateStep(0) || !validateStep(1) || !validateStep(2)) return;
-    setIsSubmitting(true);
-    setUploadPercent(0);
-    setFormError(null);
+    setShareFeedback(null);
+    const text = buildOrderSummaryText(currentSnapshot);
+    void copySummarySilently(text);
 
     try {
-      let activeToken = (await fetchChallengeToken()) || challengeToken;
-      const useChunkedDirectly = totalSizeBytes > 1024 * 1024;
-
-      let resultOrder: PrintOrder | null = null;
-
-      if (useChunkedDirectly) {
-        try {
-          const res = await submitChunkedOrder(activeToken);
-          resultOrder = res.order;
-        } catch (err) {
-          const errStatus = (err as Error & { status?: number })?.status;
-          if (errStatus === 404 || errStatus === 503) {
-            if (GAS_WEBHOOK_URL) {
-              resultOrder = await submitViaGasWebhook();
-            } else {
-              throw err;
-            }
-          } else {
-            activeToken = await fetchChallengeToken();
-            if (!activeToken) throw err;
-            const retryRes = await submitChunkedOrder(activeToken);
-            resultOrder = retryRes.order;
-          }
-        }
-      } else {
-        let res = await submitDirectOrder(activeToken);
-
-        // Retry on transient proxy/warmup HTML
-        if (
-          !res.order &&
-          res.status !== 404 &&
-          res.status !== 503 &&
-          (res.status === 502 || res.status === 503 || res.status === 504 || res.isHtml)
-        ) {
-          await new Promise((r) => setTimeout(r, 1200));
-          activeToken = (await fetchChallengeToken()) || activeToken;
-          res = await submitDirectOrder(activeToken);
-        }
-
-        if (!res.order && (res.status === 404 || res.status === 503)) {
-          if (GAS_WEBHOOK_URL) {
-            resultOrder = await submitViaGasWebhook();
-          } else {
-            throw new Error(
-              res.error ||
-                (lang === 'ar'
-                  ? 'خادم رفع الملفات غير مفعّل على هذا الرابط الثابت حالياً (404). يمكنك إرسال طلبك كاملاً عبر واتساب مباشرة بالزر المجاور.'
-                  : 'The backend API is not active on this static preview URL (404). Please send your complete order via the WhatsApp button.')
-            );
-          }
-        } else if (!res.order && res.status !== 400) {
-          // Fall back to chunked upload if direct multipart fails (413 or proxy error)
-          activeToken = (await fetchChallengeToken()) || activeToken;
-          const chunked = await submitChunkedOrder(activeToken);
-          resultOrder = chunked.order;
-        } else if (!res.order && res.status === 400 && res.error?.includes('التحقق')) {
-          activeToken = await fetchChallengeToken();
-          const retried = await submitDirectOrder(activeToken);
-          if (retried.order) {
-            resultOrder = retried.order;
-          } else {
-            throw new Error(retried.error || 'تعذر إرسال الطلب.');
-          }
-        } else if (res.order) {
-          resultOrder = res.order;
-        } else {
-          throw new Error(
-            res.error ||
-              (lang === 'ar'
-                ? 'تعذر إتمام إرسال الطلب حالياً، يرجى المحاولة مرة أخرى.'
-                : 'Unable to submit order right now. Please try again.')
-          );
-        }
-      }
-
-      if (!resultOrder) {
-        throw new Error(lang === 'ar' ? 'تعذر إرسال الطلب.' : 'Order submission failed.');
-      }
-
-      setSubmittedOrder(resultOrder);
-      fetchChallengeToken();
+      await navigator.share({
+        title:
+          lang === 'ar'
+            ? `طلب طباعة #${currentSnapshot.orderNumber}`
+            : `Print Order #${currentSnapshot.orderNumber}`,
+        text,
+        files: files.map((f) => f.file),
+      });
+      setSubmittedOrder({ order: currentSnapshot, channel: 'share' });
     } catch (err) {
-      console.error('[OrderSubmit] Final error:', err);
-      setFormError(err instanceof Error ? err.message : 'حدث خطأ أثناء الإرسال.');
-      fetchChallengeToken();
-    } finally {
-      setIsSubmitting(false);
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      setShareFeedback(
+        lang === 'ar'
+          ? 'تعذرت المشاركة التلقائية للملفات من هذا المتصفح، يمكنك استخدام أزرار واتساب أو تليغرام (@qaprit1) وإرفاق الملف داخل المحادثة.'
+          : 'Direct file sharing is not supported by this browser. Use WhatsApp or Telegram (@qaprit1) and attach the file inside the chat.'
+      );
     }
   };
 
@@ -734,47 +479,14 @@ export function PrintOrderWizard({
     setFiles([]);
     setSubmittedOrder(null);
     setStep(0);
-    setUploadPercent(0);
     setFormError(null);
+    setShareFeedback(null);
     setFileError(null);
-    fetchChallengeToken();
+    setOrderNumber(generateOrderNumber());
   };
-
-  const buildWhatsappOrderLink = (order: PrintOrder): string => {
-    const currency = lang === 'ar' ? pricing.currencyLabelAr : pricing.currencyLabelEn;
-    const summaryText =
-      lang === 'ar'
-        ? `مرحباً مطبعة جامعة القادسية، أرسلت طلب طباعة جديد عبر الموقع:
-رقم الطلب: ${order.orderNumber}
-الاسم: ${order.customer.fullName}
-الهاتف: ${order.customer.phone}
-الخدمة: ${t.serviceLabels[order.specs.serviceType]}
-عدد الملفات: ${order.files.length} (إجمالي ${order.totalPages} صفحة)
-الورق والمقاس: ${t.paperTypeLabels[order.specs.paperType]} - ${order.specs.paperSize}
-الطباعة: ${t.printColorLabels[order.specs.printColor]} / ${t.printSidesLabels[order.specs.printSides]}
-عدد النسخ: ${order.specs.copies}
-التجليد: ${t.bindingLabels[order.specs.binding]}
-الاستلام: ${t.deliveryMethodLabels[order.specs.deliveryMethod]}
-التكلفة التقديرية: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`
-        : `Hello Al-Qadisiyah University Press, I submitted a new print order:
-Order #: ${order.orderNumber}
-Name: ${order.customer.fullName}
-Phone: ${order.customer.phone}
-Service: ${t.serviceLabels[order.specs.serviceType]}
-Files: ${order.files.length} (${order.totalPages} pages)
-Paper: ${t.paperTypeLabels[order.specs.paperType]} (${order.specs.paperSize})
-Mode: ${t.printColorLabels[order.specs.printColor]} / ${t.printSidesLabels[order.specs.printSides]}
-Copies: ${order.specs.copies}
-Binding: ${t.bindingLabels[order.specs.binding]}
-Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
-
-    return `https://wa.me/9647749440964?text=${encodeURIComponent(summaryText)}`;
-  };
-
-  const currencyLabel =
-    lang === 'ar' ? pricing.currencyLabelAr : pricing.currencyLabelEn;
 
   if (submittedOrder) {
+    const confirmedOrder = submittedOrder.order;
     return (
       <div className="bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-6 sm:p-10 shadow-sm max-w-3xl mx-auto text-center">
         <div className="flex flex-col items-center gap-4">
@@ -786,64 +498,113 @@ Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
           <h3 className="text-2xl sm:text-3xl font-bold text-[#0B1B32] dark:text-white">
             {w.orderNumberLabel}:{' '}
             <span className="font-mono tabular-nums text-[#0E3263] dark:text-[#38BDF8]">
-              {submittedOrder.orderNumber}
+              {confirmedOrder.orderNumber}
             </span>
           </h3>
-          <p className="text-neutral-600 dark:text-neutral-300 max-w-xl leading-relaxed">
+          <p className="text-neutral-600 dark:text-neutral-300 max-w-xl leading-relaxed text-sm sm:text-base">
             {w.thankYouSubtitle}
           </p>
         </div>
 
-        <div className="mt-8 bg-[#F7F9FC] dark:bg-[#091322] border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 text-start grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-          <div>
-            <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
-              {w.serviceTypeLabel}
-            </span>
-            <span className="font-semibold text-[#0B1B32] dark:text-white">
-              {t.serviceLabels[submittedOrder.specs.serviceType]}
-            </span>
+        <div className="mt-7 bg-[#F7F9FC] dark:bg-[#091322] border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 text-start space-y-4 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
+                {w.serviceTypeLabel}
+              </span>
+              <span className="font-semibold text-[#0B1B32] dark:text-white">
+                {t.serviceLabels[confirmedOrder.specs.serviceType]}
+              </span>
+            </div>
+            <div>
+              <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
+                {w.filesCountLabel} / {w.pagesCountLabel}
+              </span>
+              <span className="font-semibold tabular-nums text-[#0B1B32] dark:text-white">
+                {confirmedOrder.files.length} · {confirmedOrder.totalPages}{' '}
+                {w.pagesUnit}
+              </span>
+            </div>
+            <div>
+              <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
+                {w.deliveryMethodLabel}
+              </span>
+              <span className="font-semibold text-[#0B1B32] dark:text-white">
+                {t.deliveryMethodLabels[confirmedOrder.specs.deliveryMethod]}
+              </span>
+            </div>
+            <div>
+              <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
+                {w.estimatedPriceTitle}
+              </span>
+              <span className="font-bold tabular-nums text-[#0E3263] dark:text-[#38BDF8]">
+                {confirmedOrder.estimatedPriceIQD.toLocaleString()} {currencyLabel}
+              </span>
+            </div>
           </div>
-          <div>
-            <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
-              {w.filesCountLabel} / {w.pagesCountLabel}
+
+          <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800">
+            <span className="text-xs font-bold text-[#0E3263] dark:text-[#38BDF8] block mb-2">
+              {w.reviewFilesTitle}:
             </span>
-            <span className="font-semibold tabular-nums text-[#0B1B32] dark:text-white">
-              {submittedOrder.files.length} · {submittedOrder.totalPages}{' '}
-              {w.pagesUnit}
-            </span>
-          </div>
-          <div>
-            <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
-              {w.deliveryMethodLabel}
-            </span>
-            <span className="font-semibold text-[#0B1B32] dark:text-white">
-              {t.deliveryMethodLabels[submittedOrder.specs.deliveryMethod]}
-            </span>
-          </div>
-          <div>
-            <span className="text-neutral-500 dark:text-neutral-400 block text-xs">
-              {w.estimatedPriceTitle}
-            </span>
-            <span className="font-bold tabular-nums text-[#0E3263] dark:text-[#38BDF8]">
-              {submittedOrder.estimatedPriceIQD.toLocaleString()} {currencyLabel}
-            </span>
+            <ul className="space-y-1 text-xs text-neutral-700 dark:text-neutral-300">
+              {confirmedOrder.files.map((f) => (
+                <li key={f.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium">{f.originalName}</span>
+                  <span className="tabular-nums text-neutral-500 shrink-0">
+                    {f.pageCount} {w.pagesUnit} · {formatBytes(f.size, lang)}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 
-        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+          {canShareFiles && (
+            <button
+              type="button"
+              onClick={handleNativeFileShare}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0E3263] hover:bg-[#092246] text-white text-sm font-bold transition-colors whitespace-nowrap"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>{w.shareFilesBtn}</span>
+            </button>
+          )}
           <a
-            href={buildWhatsappOrderLink(submittedOrder)}
+            href={buildWhatsappOrderLink(confirmedOrder)}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#0E3263] hover:bg-[#092246] text-white font-semibold transition-colors whitespace-nowrap"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-bold transition-colors whitespace-nowrap"
           >
-            <MessageCircle className="w-5 h-5" />
+            <MessageCircle className="w-4 h-4" />
             <span>{w.whatsappOrderBtn}</span>
+          </a>
+          <a
+            href={buildTelegramOrderLink(confirmedOrder)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0088CC] hover:bg-[#0077B3] text-white text-sm font-bold transition-colors whitespace-nowrap"
+          >
+            <TelegramIcon className="w-4 h-4" />
+            <span>{w.telegramOrderBtn}</span>
           </a>
           <button
             type="button"
+            onClick={() => void copySummarySilently(buildOrderSummaryText(confirmedOrder))}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[#0B1B32] dark:text-white text-sm font-semibold transition-colors whitespace-nowrap"
+          >
+            {copiedSummary ? (
+              <Check className="w-4 h-4 text-emerald-600" />
+            ) : (
+              <Copy className="w-4 h-4" />
+            )}
+            <span>{copiedSummary ? w.copiedBtn : w.copySummaryBtn}</span>
+          </button>
+          <button
+            type="button"
             onClick={handleReset}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[#0B1B32] dark:text-white font-semibold transition-colors whitespace-nowrap"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[#0B1B32] dark:text-white text-sm font-semibold transition-colors whitespace-nowrap"
           >
             <span>{w.newOrderBtn}</span>
           </button>
@@ -1304,17 +1065,6 @@ Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
 
         {step === 2 && (
           <div className="max-w-xl mx-auto space-y-5">
-            {/* Honeypot anti-spam field */}
-            <div className="hidden" aria-hidden="true">
-              <input
-                type="text"
-                tabIndex={-1}
-                autoComplete="off"
-                value={honeypot}
-                onChange={(e) => setHoneypot(e.target.value)}
-              />
-            </div>
-
             <div>
               <label className="block text-sm font-semibold text-[#0B1B32] dark:text-white mb-2">
                 {w.fullNameLabel} <span className="text-red-500">*</span>
@@ -1484,82 +1234,25 @@ Estimated Total: ${order.estimatedPriceIQD.toLocaleString()} ${currency}`;
               </div>
             </div>
 
-            {isSubmitting && (
-              <div className="space-y-2">
-                <div className="flex justify-between text-xs font-semibold text-[#0E3263] dark:text-[#38BDF8] tabular-nums">
-                  <span>{w.submittingBtn}</span>
-                  <span>{uploadPercent}%</span>
-                </div>
-                <div className="h-2 w-full bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#0E3263] dark:bg-[#199AD6] transition-all duration-150"
-                    style={{ width: `${uploadPercent}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            <div className="flex items-start gap-3 p-4 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/70 text-[#0E3263] dark:text-sky-200 text-xs sm:text-sm leading-relaxed">
+              <Send className="w-4 h-4 shrink-0 mt-0.5 text-[#199AD6]" />
+              <span>{w.directSendHint}</span>
+            </div>
           </div>
         )}
 
-        {formError && (
+        {(formError || shareFeedback) && (
           <div
             role="alert"
-            className="mt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-300 text-sm"
+            className="mt-5 flex items-start gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-300 text-sm"
           >
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-              <span>{formError}</span>
-            </div>
-            {step === 3 && (
-              <a
-                href={`https://wa.me/9647749440964?text=${encodeURIComponent(
-                  lang === 'ar'
-                    ? `مرحباً مطبعة جامعة القادسية، أرغب بإرسال طلب طباعة:
-الاسم: ${customer.fullName}
-الهاتف: ${customer.phone}
-الاستلام: ${t.deliveryMethodLabels[specs.deliveryMethod]}${
-                        specs.deliveryMethod === 'delivery' && specs.deliveryAddress
-                          ? ` (${specs.deliveryAddress})`
-                          : ''
-                      }
-الخدمة: ${t.serviceLabels[specs.serviceType]}
-الورق والمقاس: ${t.paperTypeLabels[specs.paperType]} (${specs.paperSize})
-الطباعة: ${t.printColorLabels[specs.printColor]} · ${t.printSidesLabels[specs.printSides]}
-عدد النسخ: ${specs.copies}
-التجليد: ${t.bindingLabels[specs.binding]}
-تاريخ التسليم: ${specs.deliveryDate}
-الملفات (${files.length} - إجمالي ${totalPages} صفحة): ${files
-                        .map((f) => `${f.name} (${f.pageCount} ص)`)
-                        .join('، ')}
-التكلفة التقديرية: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
-                    : `Hello Al-Qadisiyah University Press, print order request:
-Name: ${customer.fullName}
-Phone: ${customer.phone}
-Delivery: ${t.deliveryMethodLabels[specs.deliveryMethod]}
-Service: ${t.serviceLabels[specs.serviceType]}
-Paper: ${t.paperTypeLabels[specs.paperType]} (${specs.paperSize})
-Mode: ${t.printColorLabels[specs.printColor]} · ${t.printSidesLabels[specs.printSides]}
-Copies: ${specs.copies}
-Binding: ${t.bindingLabels[specs.binding]}
-Delivery Date: ${specs.deliveryDate}
-Files (${files.length}, ${totalPages} pages): ${files
-                        .map((f) => `${f.name} (${f.pageCount}p)`)
-                        .join(', ')}
-Estimated Total: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold shrink-0 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>{lang === 'ar' ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
-              </a>
-            )}
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <span>{formError || shareFeedback}</span>
           </div>
         )}
 
         {/* Footer Controls + Live Estimate */}
-        <div className="mt-8 pt-6 border-t border-neutral-200 dark:border-neutral-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+        <div className="mt-8 pt-6 border-t border-neutral-200 dark:border-neutral-800 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div>
               <span className="text-xs text-neutral-500 dark:text-neutral-400 block">
@@ -1574,13 +1267,12 @@ Estimated Total: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
             </span>
           </div>
 
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
             {step > 0 && (
               <button
                 type="button"
-                disabled={isSubmitting}
                 onClick={handlePrev}
-                className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-semibold text-[#0B1B32] dark:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-semibold text-[#0B1B32] dark:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap"
               >
                 {isRtl ? (
                   <ChevronRight className="w-4 h-4" />
@@ -1605,14 +1297,38 @@ Estimated Total: ${estimatedPrice.toLocaleString()} ${currencyLabel}`
                 )}
               </button>
             ) : (
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={handleSubmit}
-                className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-xl bg-[#199AD6] hover:bg-[#38BDF8] text-[#0B1B32] text-sm font-bold transition-colors whitespace-nowrap disabled:opacity-60"
-              >
-                <span>{isSubmitting ? w.submittingBtn : w.submitBtn}</span>
-              </button>
+              <>
+                {canShareFiles && (
+                  <button
+                    type="button"
+                    onClick={handleNativeFileShare}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#0E3263] hover:bg-[#092246] text-white text-sm font-bold transition-colors whitespace-nowrap"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>{w.shareFilesBtn}</span>
+                  </button>
+                )}
+                <a
+                  href={buildWhatsappOrderLink(currentSnapshot)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => handleChannelClick(e, 'whatsapp')}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-bold transition-colors whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{w.sendViaWhatsappBtn}</span>
+                </a>
+                <a
+                  href={buildTelegramOrderLink(currentSnapshot)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => handleChannelClick(e, 'telegram')}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0088CC] hover:bg-[#0077B3] text-white text-sm font-bold transition-colors whitespace-nowrap"
+                >
+                  <TelegramIcon className="w-4 h-4" />
+                  <span>{w.sendViaTelegramBtn}</span>
+                </a>
+              </>
             )}
           </div>
         </div>

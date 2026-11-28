@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -13,7 +13,6 @@ import {
   Globe,
   GraduationCap,
   Layers,
-  Lock,
   Mail,
   MapPin,
   Menu,
@@ -23,22 +22,18 @@ import {
   Phone,
   Printer,
   ScanLine,
-  Send,
   Sparkles,
   Sun,
   X,
   Zap,
 } from 'lucide-react';
-import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { PressLogo } from './components/PressLogo';
 import { PrintOrderWizard } from './components/PrintOrderWizard';
 import { ResilientImage } from './components/ResilientImage';
 import { COPY } from './i18n/translations';
-import { apiUrl, parseJsonText } from './lib/api';
 import {
   DEFAULT_PRICING,
   type Language,
-  type PricingConfig,
   type ServiceType,
 } from './types';
 
@@ -53,18 +48,27 @@ const ASSETS = {
 
 const PHONE_DISPLAY = '+964 774 944 0964';
 const PHONE_HREF = 'tel:+9647749440964';
-const WHATSAPP_HREF = 'https://wa.me/9647749440964';
+const WHATSAPP_NUMBER = '9647749440964';
+const WHATSAPP_HREF = `https://wa.me/${WHATSAPP_NUMBER}`;
+const TELEGRAM_HANDLE = '@qaprit1';
+const TELEGRAM_HREF = 'https://t.me/qaprit1';
 const EMAIL_ADDRESS = 'alqadidiyaprit@gmail.com';
 const EMAIL_HREF = 'mailto:alqadidiyaprit@gmail.com';
+
+function TelegramGlyph({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={`${className} fill-current`} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9.9 15.6l-.4 4.2c.6 0 .8-.2 1.1-.5l2.6-2.5 5.4 4c1 .6 1.7.3 1.9-.9l3.5-16.3c.3-1.4-.5-2-1.5-1.6L2.1 9.9C.7 10.4.7 11.2 1.8 11.6l5.2 1.6L19.1 5.6c.6-.4 1.1-.2.7.2L9.9 15.6z" />
+    </svg>
+  );
+}
 
 export default function App() {
   const [lang, setLang] = useState<Language>('ar');
   const [darkMode, setDarkMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
 
-  const [pricing, setPricing] = useState<PricingConfig>(DEFAULT_PRICING);
-  const [customLogoUrl, setCustomLogoUrl] = useState<string | null>(null);
+  const pricing = DEFAULT_PRICING;
   const [preselectedService, setPreselectedService] = useState<ServiceType | null>(
     null
   );
@@ -74,15 +78,12 @@ export default function App() {
     title: string;
   } | null>(null);
 
-  // Contact form state
+  // Direct WhatsApp / Telegram contact form state
   const [contactForm, setContactForm] = useState({
     name: '',
     phone: '',
     message: '',
-    honeypot: '',
   });
-  const [contactToken, setContactToken] = useState<string | null>(null);
-  const [contactSending, setContactSending] = useState(false);
   const [contactStatus, setContactStatus] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -104,102 +105,51 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Load live pricing and check if custom logo exists
-  useEffect(() => {
-    fetch(apiUrl('/api/pricing'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data) setPricing(data as PricingConfig);
-      })
-      .catch(() => {});
-
-    fetch(apiUrl('/api/logo'), { method: 'HEAD' })
-      .then((r) => {
-        if (r.ok) {
-          const url = apiUrl(`/api/logo?t=${Date.now()}`);
-          setCustomLogoUrl(url);
-          const fav = document.getElementById('dynamic-favicon') as HTMLLinkElement | null;
-          if (fav) fav.href = url;
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const fetchContactToken = useCallback(async (): Promise<string | null> => {
-    try {
-      const res = await fetch(apiUrl('/api/security/challenge'));
-      if (res.ok) {
-        const data = (await res.json()) as { token?: string };
-        if (data.token) {
-          setContactToken(data.token);
-          return data.token;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  }, []);
-
-  useEffect(() => {
-    fetchContactToken();
-  }, [fetchContactToken]);
-
   const handleSelectServiceAndOrder = (service: ServiceType) => {
     setPreselectedService(service);
     const el = document.getElementById('order');
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const handleContactSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setContactStatus(null);
-    setContactSending(true);
-    try {
-      const sendContact = async (tok: string | null) => {
-        const res = await fetch(apiUrl('/api/contact'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: contactForm.name,
-            phone: contactForm.phone,
-            message: contactForm.message,
-            website: contactForm.honeypot,
-            challengeToken: tok,
-          }),
-        });
-        const text = await res.text();
-        const parsed = parseJsonText<{ ok?: boolean }>(res.status, text);
-        return { res, data: parsed.data || {} };
-      };
+  const buildDirectMessageText = (): string => {
+    if (lang === 'ar') {
+      return `استفسار / رسالة من موقع مطبعة جامعة القادسية
+👤 الاسم: ${contactForm.name.trim()}
+📱 الهاتف: ${contactForm.phone.trim()}
+💬 الرسالة:
+${contactForm.message.trim()}`;
+    }
+    return `Inquiry from Al-Qadisiyah University Press Website
+Name: ${contactForm.name.trim()}
+Phone: ${contactForm.phone.trim()}
+Message:
+${contactForm.message.trim()}`;
+  };
 
-      let activeToken = contactToken || (await fetchContactToken());
-      let { res, data } = await sendContact(activeToken);
-      if (!res.ok && (res.status >= 502 || (res.status === 400 && data.error?.includes('التحقق')))) {
-        await new Promise((r) => setTimeout(r, 1000));
-        activeToken = (await fetchContactToken()) || activeToken;
-        ({ res, data } = await sendContact(activeToken));
-      }
+  const contactWhatsappUrl = `${WHATSAPP_HREF}?text=${encodeURIComponent(
+    buildDirectMessageText()
+  )}`;
+  const contactTelegramUrl = `${TELEGRAM_HREF}?text=${encodeURIComponent(
+    buildDirectMessageText()
+  )}`;
 
-      if (!res.ok || !data.ok) {
-        setContactStatus({
-          type: 'error',
-          text: data.error || 'تعذر إرسال الرسالة، يرجى المحاولة مجدداً.',
-        });
-        fetchContactToken();
-        return;
-      }
-      setContactStatus({ type: 'success', text: t.contact.successMsg });
-      setContactForm({ name: '', phone: '', message: '', honeypot: '' });
-      fetchContactToken();
-    } catch {
+  const handleDirectContactClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      contactForm.name.trim().length < 2 ||
+      contactForm.phone.trim().length < 6 ||
+      contactForm.message.trim().length < 2
+    ) {
+      e.preventDefault();
       setContactStatus({
         type: 'error',
-        text: 'تعذر الاتصال بالخادم، يرجى المحاولة لاحقاً.',
+        text:
+          lang === 'ar'
+            ? 'يرجى إدخال الاسم ورقم الهاتف ونص الرسالة قبل الإرسال.'
+            : 'Please enter your name, phone number, and message before sending.',
       });
-    } finally {
-      setContactSending(false);
+      return;
     }
+    setContactStatus({ type: 'success', text: t.contact.successMsg });
   };
 
   const serviceVisuals: Record<
@@ -251,7 +201,7 @@ export default function App() {
             href="#home"
             className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
           >
-            <PressLogo customLogoUrl={customLogoUrl} size="sm" />
+            <PressLogo size="sm" />
             <span className="font-display font-bold text-base sm:text-lg tracking-tight text-[#0B1B32] dark:text-white">
               {t.brandName}
             </span>
@@ -299,6 +249,18 @@ export default function App() {
 
           {/* Zone 3: Primary CTA + Utility Triggers */}
           <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={TELEGRAM_HREF}
+              target="_blank"
+              rel="noopener noreferrer"
+              dir="ltr"
+              className="hidden xl:inline-flex items-center gap-1.5 text-xs font-bold text-[#0088CC] dark:text-[#38BDF8] hover:underline px-2 py-1.5 whitespace-nowrap"
+              title={t.contact.telegramLabel}
+            >
+              <TelegramGlyph className="w-3.5 h-3.5" />
+              <span>{TELEGRAM_HANDLE}</span>
+            </a>
+
             <a
               href={PHONE_HREF}
               dir="ltr"
@@ -373,14 +335,26 @@ export default function App() {
                 {item.label}
               </a>
             ))}
-            <div className="pt-2 flex items-center justify-between gap-3 border-t border-neutral-200 dark:border-neutral-800">
-              <a
-                href={PHONE_HREF}
-                dir="ltr"
-                className="text-xs font-semibold tabular-nums text-[#0E3263] dark:text-[#38BDF8]"
-              >
-                {PHONE_DISPLAY}
-              </a>
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 dark:border-neutral-800">
+              <div className="flex items-center gap-3">
+                <a
+                  href={PHONE_HREF}
+                  dir="ltr"
+                  className="text-xs font-semibold tabular-nums text-[#0E3263] dark:text-[#38BDF8]"
+                >
+                  {PHONE_DISPLAY}
+                </a>
+                <a
+                  href={TELEGRAM_HREF}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  dir="ltr"
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#0088CC] dark:text-[#38BDF8]"
+                >
+                  <TelegramGlyph className="w-3.5 h-3.5" />
+                  <span>{TELEGRAM_HANDLE}</span>
+                </a>
+              </div>
               <a
                 href="#order"
                 onClick={() => setMobileMenuOpen(false)}
@@ -437,11 +411,21 @@ export default function App() {
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#091322]/75 via-transparent to-transparent" />
-                  <div className="absolute bottom-4 inset-x-4 flex items-center justify-between gap-4 text-white text-xs sm:text-sm">
+                  <div className="absolute bottom-4 inset-x-4 flex flex-wrap items-center justify-between gap-2 text-white text-xs sm:text-sm">
                     <span className="font-semibold">{t.brandName}</span>
-                    <span dir="ltr" className="font-mono tabular-nums text-white/90">
-                      {PHONE_DISPLAY}
-                    </span>
+                    <div dir="ltr" className="flex items-center gap-3 font-mono text-white/95">
+                      <a
+                        href={TELEGRAM_HREF}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 hover:text-[#7DD3FC] transition-colors font-semibold"
+                      >
+                        <TelegramGlyph className="w-3.5 h-3.5" />
+                        <span>{TELEGRAM_HANDLE}</span>
+                      </a>
+                      <span className="opacity-60">·</span>
+                      <span className="tabular-nums">{PHONE_DISPLAY}</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -677,7 +661,6 @@ export default function App() {
               lang={lang}
               pricing={pricing}
               preselectedService={preselectedService}
-              customLogoUrl={customLogoUrl}
             />
           </div>
         </section>
@@ -899,10 +882,12 @@ export default function App() {
                   </div>
 
                   <a
-                    href={PHONE_HREF}
-                    className="p-5 rounded-2xl bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 hover:border-[#0E3263] transition-colors"
+                    href={WHATSAPP_HREF}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-5 rounded-2xl bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 hover:border-[#16A34A] transition-colors"
                   >
-                    <Phone className="w-5 h-5 text-[#0E3263] dark:text-[#38BDF8] mb-2" />
+                    <MessageCircle className="w-5 h-5 text-[#16A34A] mb-2" />
                     <span className="text-xs text-neutral-500 block">
                       {t.contact.phoneLabel}
                     </span>
@@ -915,8 +900,26 @@ export default function App() {
                   </a>
 
                   <a
+                    href={TELEGRAM_HREF}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-5 rounded-2xl bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 hover:border-[#0088CC] transition-colors"
+                  >
+                    <TelegramGlyph className="w-5 h-5 text-[#0088CC] mb-2" />
+                    <span className="text-xs text-neutral-500 block">
+                      {t.contact.telegramLabel}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="text-sm font-bold text-[#0088CC] dark:text-[#38BDF8] mt-1 inline-block"
+                    >
+                      {TELEGRAM_HANDLE}
+                    </span>
+                  </a>
+
+                  <a
                     href={EMAIL_HREF}
-                    className="p-5 rounded-2xl bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 hover:border-[#0E3263] transition-colors"
+                    className="sm:col-span-2 p-5 rounded-2xl bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 hover:border-[#0E3263] transition-colors"
                   >
                     <Mail className="w-5 h-5 text-[#0E3263] dark:text-[#38BDF8] mb-2" />
                     <span className="text-xs text-neutral-500 block">
@@ -955,27 +958,15 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Simple Contact Form */}
+              {/* Direct WhatsApp & Telegram Contact Form */}
               <div className="lg:col-span-6">
                 <form
-                  onSubmit={handleContactSubmit}
+                  onSubmit={(e) => e.preventDefault()}
                   className="p-6 sm:p-8 rounded-2xl bg-white dark:bg-[#112238] border border-neutral-200 dark:border-neutral-800 space-y-5"
                 >
                   <h3 className="text-xl font-bold text-[#0B1B32] dark:text-white">
                     {t.contact.formTitle}
                   </h3>
-
-                  <div className="hidden" aria-hidden="true">
-                    <input
-                      type="text"
-                      tabIndex={-1}
-                      autoComplete="off"
-                      value={contactForm.honeypot}
-                      onChange={(e) =>
-                        setContactForm((f) => ({ ...f, honeypot: e.target.value }))
-                      }
-                    />
-                  </div>
 
                   <div>
                     <label className="block text-sm font-semibold text-[#0B1B32] dark:text-white mb-2">
@@ -1036,16 +1027,28 @@ export default function App() {
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={contactSending}
-                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl bg-[#0E3263] hover:bg-[#092246] text-white font-bold text-sm transition-colors disabled:opacity-60"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>
-                      {contactSending ? t.contact.sendingBtn : t.contact.sendBtn}
-                    </span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <a
+                      href={contactWhatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={handleDirectContactClick}
+                      className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-sm transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{t.contact.sendBtn}</span>
+                    </a>
+                    <a
+                      href={contactTelegramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={handleDirectContactClick}
+                      className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#0088CC] hover:bg-[#0077B3] text-white font-bold text-sm transition-colors"
+                    >
+                      <TelegramGlyph className="w-4 h-4" />
+                      <span>{t.contact.sendTelegramBtn}</span>
+                    </a>
+                  </div>
                 </form>
               </div>
             </div>
@@ -1058,7 +1061,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-12 gap-8">
           <div className="md:col-span-5 space-y-4">
             <div className="flex items-center gap-3">
-              <PressLogo customLogoUrl={customLogoUrl} size="md" />
+              <PressLogo size="md" />
               <span className="font-display font-bold text-lg text-white">
                 {t.brandName}
               </span>
@@ -1092,15 +1095,14 @@ export default function App() {
                 </svg>
               </a>
               <a
-                href="https://t.me/+9647749440964"
+                href={TELEGRAM_HREF}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Telegram"
-                className="w-9 h-9 rounded-lg bg-white/5 hover:bg-[#0E3263] text-neutral-300 hover:text-white flex items-center justify-center transition-colors"
+                aria-label="Telegram @qaprit1"
+                title={TELEGRAM_HANDLE}
+                className="w-9 h-9 rounded-lg bg-white/5 hover:bg-[#0088CC] text-neutral-300 hover:text-white flex items-center justify-center transition-colors"
               >
-                <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                  <path d="M9.9 15.6l-.4 4.2c.6 0 .8-.2 1.1-.5l2.6-2.5 5.4 4c1 .6 1.7.3 1.9-.9l3.5-16.3c.3-1.4-.5-2-1.5-1.6L2.1 9.9C.7 10.4.7 11.2 1.8 11.6l5.2 1.6L19.1 5.6c.6-.4 1.1-.2.7.2L9.9 15.6z" />
-                </svg>
+                <TelegramGlyph className="w-4 h-4" />
               </a>
             </div>
           </div>
@@ -1144,11 +1146,26 @@ export default function App() {
               <li>{t.contact.addressValue}</li>
               <li>
                 <a
-                  href={PHONE_HREF}
+                  href={WHATSAPP_HREF}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   dir="ltr"
-                  className="tabular-nums hover:text-white transition-colors inline-block"
+                  className="tabular-nums hover:text-white transition-colors inline-flex items-center gap-1.5"
                 >
-                  {PHONE_DISPLAY}
+                  <MessageCircle className="w-3.5 h-3.5 text-[#16A34A]" />
+                  <span>{PHONE_DISPLAY}</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href={TELEGRAM_HREF}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  dir="ltr"
+                  className="hover:text-white transition-colors inline-flex items-center gap-1.5 text-[#7DD3FC]"
+                >
+                  <TelegramGlyph className="w-3.5 h-3.5 text-[#0088CC]" />
+                  <span>Telegram: {TELEGRAM_HANDLE}</span>
                 </a>
               </li>
               <li>
@@ -1160,16 +1177,6 @@ export default function App() {
                   {EMAIL_ADDRESS}
                 </a>
               </li>
-              <li className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAdminOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7DD3FC] hover:text-white transition-colors"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>{t.footer.adminPortalBtn}</span>
-                </button>
-              </li>
             </ul>
           </div>
         </div>
@@ -1179,18 +1186,33 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Floating Fixed WhatsApp Button */}
-      <a
-        href={WHATSAPP_HREF}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="WhatsApp"
-        className={`fixed bottom-5 z-30 w-13 h-13 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white shadow-lg flex items-center justify-center transition-transform hover:scale-105 ${
+      {/* Floating Fixed Telegram & WhatsApp Quick-Chat Buttons */}
+      <div
+        className={`fixed bottom-5 z-30 flex flex-col items-center gap-3 ${
           lang === 'ar' ? 'left-5' : 'right-5'
         }`}
       >
-        <MessageCircle className="w-6 h-6" />
-      </a>
+        <a
+          href={TELEGRAM_HREF}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Telegram @qaprit1"
+          title={`Telegram ${TELEGRAM_HANDLE}`}
+          className="w-12 h-12 rounded-full bg-[#0088CC] hover:bg-[#0077B3] text-white shadow-lg flex items-center justify-center transition-transform hover:scale-105"
+        >
+          <TelegramGlyph className="w-5 h-5" />
+        </a>
+        <a
+          href={WHATSAPP_HREF}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="WhatsApp"
+          title={`WhatsApp ${PHONE_DISPLAY}`}
+          className="w-12 h-12 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white shadow-lg flex items-center justify-center transition-transform hover:scale-105"
+        >
+          <MessageCircle className="w-6 h-6" />
+        </a>
+      </div>
 
       {/* Lightbox Modal for Gallery */}
       {lightboxImage && (
@@ -1222,21 +1244,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {/* Admin Dashboard Modal */}
-      <AdminDashboardModal
-        isOpen={adminOpen}
-        onClose={() => setAdminOpen(false)}
-        lang={lang}
-        pricing={pricing}
-        onPricingUpdated={setPricing}
-        customLogoUrl={customLogoUrl}
-        onLogoUpdated={(url) => {
-          setCustomLogoUrl(url);
-          const fav = document.getElementById('dynamic-favicon') as HTMLLinkElement | null;
-          if (fav) fav.href = url;
-        }}
-      />
     </div>
   );
 }
