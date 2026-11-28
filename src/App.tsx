@@ -34,6 +34,7 @@ import { PressLogo } from './components/PressLogo';
 import { PrintOrderWizard } from './components/PrintOrderWizard';
 import { ResilientImage } from './components/ResilientImage';
 import { COPY } from './i18n/translations';
+import { apiUrl, parseJsonText } from './lib/api';
 import {
   DEFAULT_PRICING,
   type Language,
@@ -105,17 +106,17 @@ export default function App() {
 
   // Load live pricing and check if custom logo exists
   useEffect(() => {
-    fetch('/api/pricing')
+    fetch(apiUrl('/api/pricing'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data) setPricing(data as PricingConfig);
       })
       .catch(() => {});
 
-    fetch('/api/logo', { method: 'HEAD' })
+    fetch(apiUrl('/api/logo'), { method: 'HEAD' })
       .then((r) => {
         if (r.ok) {
-          const url = `/api/logo?t=${Date.now()}`;
+          const url = apiUrl(`/api/logo?t=${Date.now()}`);
           setCustomLogoUrl(url);
           const fav = document.getElementById('dynamic-favicon') as HTMLLinkElement | null;
           if (fav) fav.href = url;
@@ -126,7 +127,7 @@ export default function App() {
 
   const fetchContactToken = useCallback(async (): Promise<string | null> => {
     try {
-      const res = await fetch('/api/security/challenge');
+      const res = await fetch(apiUrl('/api/security/challenge'));
       if (res.ok) {
         const data = (await res.json()) as { token?: string };
         if (data.token) {
@@ -156,7 +157,7 @@ export default function App() {
     setContactSending(true);
     try {
       const sendContact = async (tok: string | null) => {
-        const res = await fetch('/api/contact', {
+        const res = await fetch(apiUrl('/api/contact'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -168,13 +169,8 @@ export default function App() {
           }),
         });
         const text = await res.text();
-        let data: { ok?: boolean; error?: string } = {};
-        try {
-          data = JSON.parse(text || '{}') as { ok?: boolean; error?: string };
-        } catch {
-          data = {};
-        }
-        return { res, data };
+        const parsed = parseJsonText<{ ok?: boolean }>(res.status, text);
+        return { res, data: parsed.data || {} };
       };
 
       let activeToken = contactToken || (await fetchContactToken());

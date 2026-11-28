@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { COPY } from '../i18n/translations';
+import { apiUrl, parseJsonText } from '../lib/api';
 import type {
   BindingType,
   ContactMessage,
@@ -56,6 +57,7 @@ export function AdminDashboardModal({
   const [authStatus, setAuthStatus] = useState<{
     configured: boolean;
     needsSetup: boolean;
+    persistent?: boolean;
   } | null>(null);
   const [passcode, setPasscode] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -87,20 +89,32 @@ export function AdminDashboardModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    fetch('/api/admin/auth-status')
-      .then((r) => r.json())
-      .then((data) => setAuthStatus(data))
-      .catch(() => setAuthStatus({ configured: false, needsSetup: false }));
+    fetch(apiUrl('/api/admin/auth-status'))
+      .then(async (r) => {
+        const parsed = parseJsonText<{
+          configured: boolean;
+          needsSetup: boolean;
+          persistent?: boolean;
+        }>(r.status, await r.text());
+        if (parsed.ok && parsed.data) {
+          setAuthStatus(parsed.data);
+        } else {
+          setAuthStatus({ configured: false, needsSetup: false, persistent: false });
+        }
+      })
+      .catch(() =>
+        setAuthStatus({ configured: false, needsSetup: false, persistent: false })
+      );
   }, [isOpen]);
 
   const loadDashboardData = useCallback(async (authToken: string) => {
     setLoadingData(true);
     try {
       const [ordersRes, overviewRes] = await Promise.all([
-        fetch('/api/admin/orders', {
+        fetch(apiUrl('/api/admin/orders'), {
           headers: { Authorization: `Bearer ${authToken}` },
         }),
-        fetch('/api/admin/overview', {
+        fetch(apiUrl('/api/admin/overview'), {
           headers: { Authorization: `Bearer ${authToken}` },
         }),
       ]);
@@ -147,19 +161,24 @@ export function AdminDashboardModal({
       const endpoint = authStatus?.needsSetup
         ? '/api/admin/setup'
         : '/api/admin/login';
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode }),
       });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'فشل تسجيل الدخول.');
+      const parsed = parseJsonText<{ token?: string }>(res.status, await res.text());
+      if (!parsed.ok || !parsed.data?.token) {
+        setAuthError(
+          parsed.data?.error ||
+            (res.status === 404
+              ? 'خادم الإدارة غير متصل على هذا الرابط.'
+              : 'فشل تسجيل الدخول.')
+        );
         return;
       }
-      setToken(data.token);
+      setToken(parsed.data.token);
       setPasscode('');
-      setAuthStatus({ configured: true, needsSetup: false });
+      setAuthStatus({ configured: true, needsSetup: false, persistent: true });
     } catch {
       setAuthError('تعذر الاتصال بالخادم.');
     } finally {
@@ -169,7 +188,7 @@ export function AdminDashboardModal({
 
   const handleStatusChange = async (orderId: string, newStatus: OrderStatus) => {
     if (!token) return;
-    const res = await fetch(`/api/admin/orders/${orderId}/status`, {
+    const res = await fetch(apiUrl(`/api/admin/orders/${orderId}/status`), {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -191,7 +210,9 @@ export function AdminDashboardModal({
   ) => {
     if (!token) return;
     const res = await fetch(
-      `/api/admin/orders/${orderId}/files/${file.id}?download=${mode === 'download' ? '1' : '0'}`,
+      apiUrl(
+        `/api/admin/orders/${orderId}/files/${file.id}?download=${mode === 'download' ? '1' : '0'}`
+      ),
       {
         headers: { Authorization: `Bearer ${token}` },
       }
@@ -222,7 +243,7 @@ export function AdminDashboardModal({
     e.preventDefault();
     if (!token) return;
     setPricingSavedMsg(null);
-    const res = await fetch('/api/admin/pricing', {
+    const res = await fetch(apiUrl('/api/admin/pricing'), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -244,19 +265,19 @@ export function AdminDashboardModal({
     setLogoStatusMsg(null);
     const fd = new FormData();
     fd.append('logo', file);
-    const res = await fetch('/api/admin/logo', {
+    const res = await fetch(apiUrl('/api/admin/logo'), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: fd,
     });
-    const data = (await res.json()) as { logoUrl?: string; error?: string };
-    if (res.ok && data.logoUrl) {
-      onLogoUpdated(data.logoUrl);
+    const parsed = parseJsonText<{ logoUrl?: string }>(res.status, await res.text());
+    if (parsed.ok && parsed.data?.logoUrl) {
+      onLogoUpdated(apiUrl(parsed.data.logoUrl));
       setLogoStatusMsg(
         isAr ? 'تم تحديث شعار المطبعة بنجاح.' : 'Press logo updated.'
       );
     } else {
-      setLogoStatusMsg(data.error || 'تعذر رفع الشعار.');
+      setLogoStatusMsg(parsed.data?.error || 'تعذر رفع الشعار.');
     }
   };
 
@@ -392,6 +413,14 @@ export function AdminDashboardModal({
                   placeholder="••••••••"
                 />
               </div>
+
+              {authStatus?.persistent === false && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                  {isAr
+                    ? 'التخزين السحابي غير مفعّل بعد على هذا الخادم. في لوحة Vercel افتح Storage → Create Blob واربطه بالمشروع ثم أعد النشر (Redeploy) لحفظ الطلبات والملفات بشكل دائم.'
+                    : 'Persistent storage is not configured yet. Connect Vercel Blob under Storage → Create Blob and redeploy.'}
+                </div>
+              )}
 
               {authError && (
                 <p className="text-sm text-red-600 dark:text-red-400 font-medium">

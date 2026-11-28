@@ -30,6 +30,7 @@ import {
   type ServiceType,
 } from '../types';
 import { PressLogo } from './PressLogo';
+import { apiUrl, parseJsonText } from '../lib/api';
 
 interface ClientFileItem {
   id: string;
@@ -64,16 +65,9 @@ const ALLOWED_MIMES = new Set([
   'image/x-tiff',
 ]);
 
-const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '')
-  .trim()
-  .replace(/\/$/, '');
 const GAS_WEBHOOK_URL = (
   (import.meta.env.VITE_GAS_WEBHOOK_URL as string | undefined) || ''
 ).trim();
-
-function apiUrl(path: string): string {
-  return `${API_BASE}${path}`;
-}
 
 function formatBytes(bytes: number, lang: Language): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -319,31 +313,6 @@ export function PrintOrderWizard({
     setStep((s) => Math.max(0, s - 1));
   };
 
-  const parseJsonResponse = <T,>(
-    status: number,
-    text: string
-  ): { ok: boolean; status: number; data: (T & { error?: string }) | null; isHtml: boolean } => {
-    const trimmed = (text || '').trim();
-    const isHtml =
-      trimmed.startsWith('<!DOCTYPE') ||
-      trimmed.startsWith('<html') ||
-      trimmed.startsWith('<');
-    if (!trimmed || isHtml) {
-      return { ok: false, status, data: null, isHtml };
-    }
-    try {
-      const parsed = JSON.parse(trimmed) as T & { error?: string };
-      return {
-        ok: status >= 200 && status < 300,
-        status,
-        data: parsed,
-        isHtml: false,
-      };
-    } catch {
-      return { ok: false, status, data: null, isHtml: false };
-    }
-  };
-
   const fetchJsonWithRetry = async <T,>(
     url: string,
     init: RequestInit,
@@ -366,14 +335,14 @@ export function PrintOrderWizard({
         });
         lastStatus = res.status;
         const text = await res.text();
-        const parsed = parseJsonResponse<T>(res.status, text);
+        const parsed = parseJsonText<T>(res.status, text);
         if (parsed.ok && parsed.data) {
           return parsed.data;
         }
         if (
           res.status !== 404 &&
           (res.status === 502 ||
-            res.status === 503 ||
+            (res.status === 503 && !parsed.data?.error) ||
             res.status === 504 ||
             parsed.isHtml) &&
           attempt < retries
@@ -388,7 +357,9 @@ export function PrintOrderWizard({
           error: parsed.data?.error,
         });
         if (parsed.data?.error) {
-          throw new Error(parsed.data.error);
+          const err = new Error(parsed.data.error) as Error & { status?: number };
+          err.status = res.status;
+          throw err;
         }
         if (res.status === 413) {
           throw new Error(
@@ -625,7 +596,7 @@ export function PrintOrderWizard({
         }
       };
       xhr.onload = () => {
-        const parsed = parseJsonResponse<{ order?: PrintOrder }>(
+        const parsed = parseJsonText<{ order?: PrintOrder }>(
           xhr.status,
           xhr.responseText || ''
         );
@@ -677,7 +648,7 @@ export function PrintOrderWizard({
           resultOrder = res.order;
         } catch (err) {
           const errStatus = (err as Error & { status?: number })?.status;
-          if (errStatus === 404) {
+          if (errStatus === 404 || errStatus === 503) {
             if (GAS_WEBHOOK_URL) {
               resultOrder = await submitViaGasWebhook();
             } else {
@@ -697,6 +668,7 @@ export function PrintOrderWizard({
         if (
           !res.order &&
           res.status !== 404 &&
+          res.status !== 503 &&
           (res.status === 502 || res.status === 503 || res.status === 504 || res.isHtml)
         ) {
           await new Promise((r) => setTimeout(r, 1200));
@@ -704,14 +676,15 @@ export function PrintOrderWizard({
           res = await submitDirectOrder(activeToken);
         }
 
-        if (!res.order && res.status === 404) {
+        if (!res.order && (res.status === 404 || res.status === 503)) {
           if (GAS_WEBHOOK_URL) {
             resultOrder = await submitViaGasWebhook();
           } else {
             throw new Error(
-              lang === 'ar'
-                ? 'خادم رفع الملفات غير مفعّل على هذا الرابط الثابت حالياً (404). يمكنك إرسال طلبك كاملاً عبر واتساب مباشرة بالزر المجاور.'
-                : 'The backend API is not active on this static preview URL (404). Please send your complete order via the WhatsApp button.'
+              res.error ||
+                (lang === 'ar'
+                  ? 'خادم رفع الملفات غير مفعّل على هذا الرابط الثابت حالياً (404). يمكنك إرسال طلبك كاملاً عبر واتساب مباشرة بالزر المجاور.'
+                  : 'The backend API is not active on this static preview URL (404). Please send your complete order via the WhatsApp button.')
             );
           }
         } else if (!res.order && res.status !== 400) {
